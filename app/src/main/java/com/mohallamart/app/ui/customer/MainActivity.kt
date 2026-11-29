@@ -1,0 +1,115 @@
+package com.mohallamart.app.ui.customer
+
+import com.mohallamart.app.fcm.OrderWatcherService
+import com.mohallamart.app.util.slideShow
+import com.mohallamart.app.util.tr
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import com.mohallamart.app.R
+import com.mohallamart.app.data.Cart
+import com.mohallamart.app.data.Net
+import com.mohallamart.app.data.Push
+import com.mohallamart.app.data.apiCall
+import com.mohallamart.app.ui.admin.AdminFragment
+import kotlinx.coroutines.launch
+import com.mohallamart.app.databinding.ActivityMainBinding
+import com.mohallamart.app.ui.BaseActivity
+import com.mohallamart.app.ui.LoginActivity
+import com.mohallamart.app.util.Notifs
+import com.mohallamart.app.util.rupee
+import com.mohallamart.app.util.show
+
+class MainActivity : BaseActivity() {
+
+    companion object { const val EXTRA_TAB = "tab" }
+
+    private lateinit var b: ActivityMainBinding
+    private val cartListener: () -> Unit = { updateCartBar() }
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (!Net.prefs.loggedIn) {
+            startActivity(Intent(this, LoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            finish(); return
+        }
+        if (!Net.prefs.hasProfile) {
+            startActivity(Intent(this, ProfileSetupActivity::class.java))
+            finish(); return
+        }
+        b = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(b.root)
+        Notifs.ensureChannels(this)
+
+        b.nav.setOnItemSelectedListener { item ->
+            val f: Fragment = when (item.itemId) {
+                R.id.nav_stores -> StoresFragment()
+                R.id.nav_orders -> OrdersFragment()
+                R.id.nav_profile -> ProfileFragment()
+                R.id.nav_admin -> AdminFragment()
+                else -> HomeFragment()
+            }
+            supportFragmentManager.beginTransaction().replace(R.id.container, f).commit()
+            true
+        }
+        b.nav.menu.findItem(R.id.nav_admin).isVisible = Net.prefs.isAdmin
+        if (savedInstanceState == null) {
+            b.nav.selectedItemId = when {
+                intent.getStringExtra(EXTRA_TAB) == "profile" -> R.id.nav_profile
+                intent.getStringExtra(EXTRA_TAB) == "admin" && Net.prefs.isAdmin -> R.id.nav_admin
+                else -> R.id.nav_home
+            }
+        }
+        refreshAdminFlag()
+        b.cartBar.setOnClickListener { startActivity(Intent(this, CartActivity::class.java)) }
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        Push.sync(lifecycleScope)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (!::b.isInitialized) return
+        when {
+            intent.getStringExtra(EXTRA_TAB) == "profile" -> b.nav.selectedItemId = R.id.nav_profile
+            intent.getStringExtra(EXTRA_TAB) == "admin" && Net.prefs.isAdmin -> b.nav.selectedItemId = R.id.nav_admin
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::b.isInitialized) { Cart.addListener(cartListener); updateCartBar() }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Cart.removeListener(cartListener)
+    }
+
+    /** Admin tab dikhana hai ya nahi: server se pooch ke (email ADMIN_EMAILS me hai ya nahi). */
+    private fun refreshAdminFlag() {
+        lifecycleScope.launch {
+            apiCall { Net.api.me() }.onSuccess { me ->
+                Net.prefs.isAdmin = me.isAdmin
+                OrderWatcherService.sync(this@MainActivity, me.store?.status == "APPROVED" && me.store.isOpen)
+                b.nav.menu.findItem(R.id.nav_admin).isVisible = me.isAdmin
+            }
+        }
+    }
+
+    private fun updateCartBar() {
+        val n = Cart.count()
+        b.cartBar.slideShow(n > 0)
+        if (n > 0) b.tvCartInfo.text = tr("🛒 $n item(s) • ${rupee(Cart.subtotal())}  (${Cart.shopName})", "🛒 $n सामान • ${rupee(Cart.subtotal())}  (${Cart.shopName})")
+    }
+}

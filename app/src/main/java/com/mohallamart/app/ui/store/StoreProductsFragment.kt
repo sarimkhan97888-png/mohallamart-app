@@ -1,0 +1,288 @@
+package com.mohallamart.app.ui.store
+
+import com.mohallamart.app.util.skeletonRow
+import com.mohallamart.app.util.emptyState
+import com.mohallamart.app.util.brand
+import com.mohallamart.app.util.Loading
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import android.view.WindowManager
+import com.mohallamart.app.util.tr
+import android.app.Activity
+import android.content.DialogInterface
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.text.InputType
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.FrameLayout
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.widget.doAfterTextChanged
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import com.bumptech.glide.Glide
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.mohallamart.app.R
+import com.mohallamart.app.data.AddFromMasterIn
+import com.mohallamart.app.data.InvRef
+import com.mohallamart.app.data.InventoryItem
+import com.mohallamart.app.data.InventoryPatchIn
+import com.mohallamart.app.data.MasterProduct
+import com.mohallamart.app.data.Net
+import com.mohallamart.app.data.NewProductIn
+import com.mohallamart.app.data.apiCall
+import com.mohallamart.app.databinding.DialogAddProductBinding
+import com.mohallamart.app.databinding.FragmentStoreProductsBinding
+import com.mohallamart.app.databinding.ItemInventoryBinding
+import com.mohallamart.app.ui.fail
+import com.mohallamart.app.util.Categories
+import com.mohallamart.app.util.SimpleAdapter
+import com.mohallamart.app.util.loadUrl
+import com.mohallamart.app.util.rupee
+import com.mohallamart.app.util.show
+import com.mohallamart.app.util.toast
+import com.mohallamart.app.util.uploadPhoto
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** Products: scan -> auto-fill (naam, unit, photo) -> sirf price daalo. In stock / Out of stock toggle. */
+class StoreProductsFragment : Fragment() {
+    private var _b: FragmentStoreProductsBinding? = null
+    private val b get() = _b!!
+    private lateinit var adapter: SimpleAdapter<InventoryItem, ItemInventoryBinding>
+    private val skeleton by lazy { skeletonRow(4) }
+    private var query = ""
+    private var searchJob: Job? = null
+    private var dlg: DialogAddProductBinding? = null
+    private var dlgImageUrl: String? = null
+
+    private val scanLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            res.data?.getStringExtra(ScannerActivity.EXTRA_CODE)?.let { lookup(it) }
+        }
+    }
+    private val pickLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) uploadDialogPhoto(uri)
+    }
+
+    override fun onCreateView(i: LayoutInflater, c: ViewGroup?, s: Bundle?): View {
+        _b = FragmentStoreProductsBinding.inflate(i, c, false)
+        return b.root
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        adapter = SimpleAdapter<InventoryItem, ItemInventoryBinding>(ItemInventoryBinding::inflate) { v, item, _ -> bind(v, item) }
+        b.rv.layoutManager = LinearLayoutManager(requireContext())
+        b.rv.adapter = adapter
+        b.swipe.brand()
+        b.btnScan.text = tr("📷 Scan & Add", "📷 स्कैन करें & जोड़ें")
+        b.btnManual.text = tr("✍️ No barcode", "✍️ बिना बारकोड")
+        b.etSearch.hint = tr("🔍  Search your products", "🔍  अपने प्रोडक्ट खोजें")
+        b.swipe.setOnRefreshListener { loadList() }
+        b.btnScan.setOnClickListener { scanLauncher.launch(Intent(requireContext(), ScannerActivity::class.java)) }
+        b.btnManual.setOnClickListener { showAddDialog("MM" + System.currentTimeMillis(), null, null, false, null) }
+        b.etSearch.doAfterTextChanged { t ->
+            searchJob?.cancel()
+            searchJob = viewLifecycleOwner.lifecycleScope.launch {
+                delay(400)
+                query = t?.toString()?.trim().orEmpty()
+                loadList()
+            }
+        }
+        loadList()
+    }
+
+    // ---------------- list ----------------
+    private fun loadList() {
+        if (_b == null) return
+        if (adapter.items.isEmpty()) b.rv.adapter = skeleton
+        b.swipe.isRefreshing = adapter.items.isNotEmpty()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val r = apiCall { Net.api.myInventory(query.ifBlank { null }) }
+            if (_b == null) return@launch
+            b.swipe.isRefreshing = false
+            if (b.rv.adapter !== adapter) b.rv.adapter = adapter
+            r.onSuccess {
+                adapter.items = it
+                b.rv.scheduleLayoutAnimation()
+                b.tvEmpty.emptyState("📦", tr("No products yet.\nScan an item's barcode to add it.", "अभी कोई प्रोडक्ट नहीं।\nसामान का बारकोड स्कैन करके जोड़ें।"))
+                b.tvEmpty.show(it.isEmpty())
+            }.onFailure { fail(it) }
+        }
+    }
+
+    private fun bind(v: ItemInventoryBinding, item: InventoryItem) {
+        v.img.loadUrl(item.imageUrl)
+        v.tvName.text = item.name
+        v.tvMeta.text = listOfNotNull(item.unit, item.category?.let { Categories.label(it) }).filter { it.isNotBlank() }.joinToString(" • ")
+        v.tvPrice.text = rupee(item.price) + if (item.mrp > 0) tr("   (MRP ${rupee(item.mrp)})", "   (एमआरपी ${rupee(item.mrp)})") else ""
+        v.swStock.isChecked = item.inStock
+        v.tvStock.text = if (item.inStock) tr("In stock", "स्टॉक में") else tr("Out of stock", "स्टॉक खत्म")
+        v.tvStock.setTextColor(if (item.inStock) Color.parseColor("#6B6B6B") else Color.parseColor("#D32F2F"))
+        v.swStock.setOnClickListener { patch(item.inventoryId, InventoryPatchIn(inStock = v.swStock.isChecked)) }
+        v.btnEdit.setOnClickListener { editPrice(item) }
+        v.root.setOnLongClickListener { confirmDelete(item); true }
+    }
+
+    private fun patch(id: Long, body: InventoryPatchIn) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            apiCall { Net.api.patchInventory(id, body) }.onFailure { fail(it) }
+            loadList()
+        }
+    }
+
+    private fun editPrice(item: InventoryItem) {
+        val ctx = requireContext()
+        val et = EditText(ctx).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(item.price.toString())
+            setSelection(text.length)
+        }
+        val box = FrameLayout(ctx).apply { setPadding(56, 24, 56, 0); addView(et) }
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle(tr("${item.name} — new price", "${item.name} — नई कीमत"))
+            .setView(box)
+            .setPositiveButton(tr("Save", "सहेजें")) { _, _ ->
+                val p = et.text.toString().toIntOrNull()
+                when {
+                    p == null || p < 0 || p > 100000 -> ctx.toast(tr("Enter a valid price", "सही कीमत डालें"))
+                    item.mrp > 0 && p > item.mrp -> ctx.toast(tr("Price can't be more than MRP (${rupee(item.mrp)})", "कीमत एमआरपी (${rupee(item.mrp)}) से ज़्यादा नहीं हो सकती"))
+                    else -> patch(item.inventoryId, InventoryPatchIn(customPrice = p))
+                }
+            }
+            .setNegativeButton(tr("Cancel", "रद्द करें"), null)
+            .show()
+    }
+
+    private fun confirmDelete(item: InventoryItem) {
+        MaterialAlertDialogBuilder(requireContext())
+            .setMessage(tr("Remove '${item.name}' from your shop?", "'${item.name}' को अपनी दुकान से हटाएँ?"))
+            .setPositiveButton(tr("Yes, remove", "हाँ, हटाएँ")) { _, _ ->
+                viewLifecycleOwner.lifecycleScope.launch {
+                    apiCall { Net.api.deleteInventory(item.inventoryId) }.onFailure { fail(it) }
+                    loadList()
+                }
+            }
+            .setNegativeButton(tr("No", "नहीं"), null)
+            .show()
+    }
+
+    // ---------------- barcode -> add popup ----------------
+    private fun lookup(code: String) {
+        if (_b == null) return
+        val ld = Loading.show(requireContext(), tr("Looking up the product…", "प्रोडक्ट खोज रहे हैं…"))
+        viewLifecycleOwner.lifecycleScope.launch {
+            val r = apiCall { Net.api.byBarcode(code) }
+            ld.dismiss()
+            if (_b == null) return@launch
+            r.onSuccess { res ->
+                showAddDialog(code, if (res.found) res.product else null, res.alreadyInShop, res.fromWeb == true, res.suggestedPrice)
+            }.onFailure { fail(it) }
+        }
+    }
+
+    private fun showAddDialog(barcode: String, master: MasterProduct?, existing: InvRef?, fromWeb: Boolean, suggested: Int? = null) {
+        val ctx = requireContext()
+        val d = DialogAddProductBinding.inflate(layoutInflater)
+        dlg = d
+        dlgImageUrl = master?.imageUrl
+        d.spCategory.adapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, Categories.all.map { Categories.label(it) })
+
+        if (master != null) {
+            d.tvDlgTitle.text = tr("Add to My Shop", "मेरी दुकान में जोड़ें")
+            d.tvDlgInfo.text = when {
+                existing != null -> tr("This product is already in your shop. Its price will be updated.", "यह प्रोडक्ट आपकी दुकान में पहले से है। कीमत अपडेट हो जाएगी।")
+                fromWeb -> tr("Name and photo found online ✅ Just enter your price.", "इंटरनेट से नाम और फ़ोटो मिल गई ✅ बस अपनी कीमत डालें।")
+                else -> tr("Found in the catalog ✅ Just enter your price.", "कैटलॉग में मिल गया ✅ बस अपनी कीमत डालें।")
+            } + (if (existing == null && suggested != null && suggested != master.mrp)
+                "\n" + tr("Other shops sell it around ${rupee(suggested)}.", "दूसरी दुकानें इसे लगभग ${rupee(suggested)} में बेचती हैं।") else "")
+            d.etName.setText(master.name); d.etName.isEnabled = false
+            d.etUnit.setText(master.unit ?: ""); d.etUnit.isEnabled = false
+            d.spCategory.setSelection(Categories.all.indexOf(master.category).coerceAtLeast(0))
+            d.spCategory.isEnabled = false
+            d.etMrp.setText(if (master.mrp > 0) master.mrp.toString() else "")
+            d.etMrp.isEnabled = master.mrp == 0          // MRP pata ho to badalne nahi dete
+            d.etPrice.setText((existing?.customPrice ?: suggested ?: master.mrp.takeIf { it > 0 })?.toString() ?: "")
+            d.ivProduct.loadUrl(master.imageUrl)
+            d.btnPhoto.show(false)
+        } else {
+            d.tvDlgTitle.text = tr("New Product Entry", "नया प्रोडक्ट जोड़ें")
+            d.tvDlgInfo.text = tr("This barcode isn't in the catalog. Fill in the details — it will help other shops too.", "यह बारकोड कैटलॉग में नहीं है। विवरण भरें, यह दूसरी दुकानों के भी काम आएगा।")
+            d.btnPhoto.setOnClickListener { pickLauncher.launch("image/*") }
+        }
+
+        d.btnSave.text = tr("Save to Shop", "दुकान में सहेजें")
+        val sheet = BottomSheetDialog(ctx)
+        sheet.setContentView(d.root)
+        sheet.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        sheet.behavior.skipCollapsed = true
+        sheet.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        d.btnClose.setOnClickListener { sheet.dismiss() }          // ✕ se band
+        d.btnSave.setOnClickListener { save(sheet, d, barcode, master) }
+        sheet.setOnDismissListener { dlg = null }
+        sheet.show()
+    }
+
+    private fun save(sheet: BottomSheetDialog, d: DialogAddProductBinding, barcode: String, master: MasterProduct?) {
+        val name = d.etName.text.toString().trim()
+        val unit = d.etUnit.text.toString().trim()
+        val mrp = d.etMrp.text.toString().trim().toIntOrNull() ?: 0
+        val price = d.etPrice.text.toString().trim().toIntOrNull()
+        d.tilName.error = null; d.tilUnit.error = null; d.tilMrp.error = null; d.tilPrice.error = null
+        var ok = true
+        if (name.length < 2) { d.tilName.error = tr("Enter the name", "नाम लिखें"); ok = false }
+        if (unit.isEmpty()) { d.tilUnit.error = tr("Enter the unit (500 g, 1 kg…)", "इकाई लिखें (500 ग्राम, 1 किग्रा…)"); ok = false }
+        if (price == null) { d.tilPrice.error = tr("Enter your selling price", "अपनी बिक्री कीमत डालें"); ok = false }
+        else if (mrp > 0 && price > mrp) { d.tilPrice.error = tr("Price can't be more than MRP (${rupee(mrp)})", "कीमत एमआरपी (${rupee(mrp)}) से ज़्यादा नहीं हो सकती"); ok = false }
+        if (!ok || price == null) return
+
+        val category = Categories.all[d.spCategory.selectedItemPosition.coerceIn(0, Categories.all.size - 1)]
+        val btn = d.btnSave
+        btn.isEnabled = false
+        viewLifecycleOwner.lifecycleScope.launch {
+            val r = apiCall {
+                if (master != null) {
+                    Net.api.addFromMaster(AddFromMasterIn(master.id, price, if (mrp > 0 && master.mrp == 0) mrp else null))
+                } else {
+                    Net.api.newProduct(NewProductIn(barcode, name, null, unit, category, mrp, price, dlgImageUrl))
+                }
+            }
+            btn.isEnabled = true
+            r.onSuccess {
+                sheet.dismiss()
+                context?.toast(tr("Added to your shop ✅", "दुकान में जुड़ गया ✅"))
+                loadList()
+            }.onFailure { fail(it) }
+        }
+    }
+
+    private fun uploadDialogPhoto(uri: Uri) {
+        val d = dlg ?: return
+        d.btnPhoto.isEnabled = false
+        d.btnPhoto.text = tr("Uploading…", "अपलोड हो रही है…")
+        Glide.with(this).load(uri).centerCrop().into(d.ivProduct)
+        viewLifecycleOwner.lifecycleScope.launch {
+            uploadPhoto(requireContext(), uri)
+                .onSuccess { dlgImageUrl = it; d.btnPhoto.text = tr("📷 Change photo", "📷 फ़ोटो बदलें") }
+                .onFailure {
+                    dlgImageUrl = null
+                    d.ivProduct.setImageResource(R.drawable.ic_placeholder)
+                    d.btnPhoto.text = tr("📷 Add product photo", "📷 प्रोडक्ट की फ़ोटो लगाएँ")
+                    fail(it)
+                }
+            d.btnPhoto.isEnabled = true
+        }
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _b = null
+    }
+}

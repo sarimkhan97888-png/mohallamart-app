@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+    <!-- Camera/GPS optional: har phone par install ho -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+
+    <!-- Android 11+: call dialer resolve ho -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:supportsRtl="true"
+        android:usesCleartextTraffic="false"
+        android:theme="@style/Theme.MohallaMart"
+        tools:targetApi="34">
+
+        <!-- Launcher: animated splash -> login -> (profile) -> main -->
+        <activity
+            android:name=".ui.SplashActivity"
+            android:exported="true"
+            android:theme="@style/Theme.MohallaMart.Splash">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".ui.LoginActivity" android:exported="false" />
+
+        <!-- Customer -->
+        <activity
+            android:name=".ui.customer.MainActivity"
+            android:exported="false"
+            android:launchMode="singleTop" />
+        <activity
+            android:name=".ui.customer.ProfileSetupActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.customer.StoreCatalogActivity" android:exported="false" />
+        <activity android:name=".ui.customer.CartActivity" android:exported="false" />
+        <activity android:name=".ui.customer.OrderTrackingActivity" android:exported="false" />
+
+        <!-- Admin (sirf ADMIN_EMAILS) -->
+        <activity android:name=".ui.admin.AdminStoreDetailActivity" android:exported="false" />
+
+        <!-- Store owner -->
+        <activity
+            android:name=".ui.store.StoreApplyActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.store.StorePanelActivity" android:exported="false" />
+        <activity android:name=".ui.store.StoreOrderDetailActivity" android:exported="false" />
+        <activity
+            android:name=".ui.store.ScannerActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <!-- Bhasha (English/Hindi) restart ke baad bhi yaad rahe (Android 12 aur neeche) -->
+        <service
+            android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
+            android:enabled="false"
+            android:exported="false">
+            <meta-data
+                android:name="autoStoreLocales"
+                android:value="true" />
+        </service>
+
+        <!-- Backup listener: dukaan online ho to naye order sunta rehta hai -->
+        <service
+            android:name=".fcm.OrderWatcherService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Push -->
+        <service
+            android:name=".fcm.MohallaFcmService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>
