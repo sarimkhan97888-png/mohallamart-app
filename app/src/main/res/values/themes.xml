@@ -8,6 +8,14 @@
         <item name="android:windowBackground">@color/mm_bg</item>
         <item name="android:statusBarColor">@color/mm_primary_dark</item>
         <item name="android:windowAnimationStyle">@style/MM.WindowAnim</item>
+        <!-- Material3 ka default lavender/purple hata ke app ke hare-safed rang (dialog, bottom bar, bottom sheet) -->
+        <item name="colorSurface">@color/mm_card</item>
+        <item name="colorSurfaceContainer">@color/mm_card</item>
+        <item name="colorSurfaceContainerLow">@color/mm_card</item>
+        <item name="colorSurfaceContainerHigh">@color/mm_card</item>
+        <item name="colorSecondaryContainer">@color/mm_green_light</item>
+        <item name="colorOnSecondaryContainer">@color/mm_primary_dark</item>
+        <item name="colorOnPrimaryContainer">@color/mm_primary_dark</item>
     </style>
 
     <!-- Screens ke beech smooth slide -->

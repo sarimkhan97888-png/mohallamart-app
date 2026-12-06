@@ -1,6 +1,7 @@
 package com.mohallamart.app.util
 
 import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.animation.PropertyValuesHolder
 import android.app.Dialog
 import android.content.Context
@@ -13,6 +14,7 @@ import android.view.View
 import android.view.Window
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
@@ -65,23 +67,27 @@ fun skeletonRow(count: Int = 4): RecyclerView.Adapter<*> =
 
 // ---------------- branded loading popup ----------------
 object Loading {
-    /** Logo dhadakta hua popup. Kaam khatam hone par .dismiss() karo. */
+    /** Ghoomta ring + dhadakta logo + "..." wala popup. Kaam khatam hone par .dismiss() karo. */
     fun show(ctx: Context, text: String): Dialog {
         val v = DialogLoadingBinding.inflate(LayoutInflater.from(ctx))
-        v.tvLoadingText.text = text
+        v.tvLoadingText.text = text.trimEnd('…', '.', ' ')
         val d = Dialog(ctx)
         d.requestWindowFeature(Window.FEATURE_NO_TITLE)
         d.setContentView(v.root)
         d.setCancelable(false)
         d.window?.setBackgroundDrawableResource(android.R.color.transparent)
         val pulse = ObjectAnimator.ofPropertyValuesHolder(
-            v.logo,
-            PropertyValuesHolder.ofFloat("scaleX", 0.88f, 1.12f),
-            PropertyValuesHolder.ofFloat("scaleY", 0.88f, 1.12f)
-        ).apply { duration = 650; repeatMode = ObjectAnimator.REVERSE; repeatCount = ObjectAnimator.INFINITE }
-        d.setOnDismissListener { pulse.cancel() }
-        d.show()
-        pulse.start()
+            v.logoWrap,
+            PropertyValuesHolder.ofFloat("scaleX", 0.9f, 1.08f),
+            PropertyValuesHolder.ofFloat("scaleY", 0.9f, 1.08f)
+        ).apply { duration = 700; repeatMode = ObjectAnimator.REVERSE; repeatCount = ObjectAnimator.INFINITE }
+        val dots = ValueAnimator.ofInt(0, 3).apply {
+            duration = 1200; repeatCount = ValueAnimator.INFINITE
+            addUpdateListener { v.tvDots.text = ".".repeat(it.animatedValue as Int) }
+        }
+        d.setOnDismissListener { pulse.cancel(); dots.cancel() }
+        try { d.show() } catch (e: Exception) { return d }
+        pulse.start(); dots.start()
         return d
     }
 }
@@ -101,11 +107,17 @@ fun categoryEmoji(code: String?): String = when (code) {
     else -> "🛍️"
 }
 
+/** Jin categories ka emoji galat lagta hai unka apna vector icon. */
+fun categoryIconRes(code: String?): Int? = when (code) {
+    "Tel-Ghee" -> R.drawable.ic_cat_oil
+    else -> null
+}
+
 /** Horizontal category tiles. onSelect(null) = sabhi. */
 fun LinearLayout.setupCategoryTiles(onSelect: (String?) -> Unit) {
     removeAllViews()
     val ctx = context
-    val icons = mutableListOf<TextView>()
+    val icons = mutableListOf<View>()
     val labels = mutableListOf<TextView>()
     fun select(idx: Int) {
         icons.forEachIndexed { i, t -> t.setBackgroundResource(if (i == idx) R.drawable.bg_tile_selected else R.drawable.bg_tile) }
@@ -115,7 +127,14 @@ fun LinearLayout.setupCategoryTiles(onSelect: (String?) -> Unit) {
         }
     }
     listOf<String?>(null).plus(Categories.all).forEachIndexed { i, code ->
-        val icon = TextView(ctx).apply {
+        val iconRes = categoryIconRes(code)
+        val icon: View = if (iconRes != null) {
+            ImageView(ctx).apply {          // khane wale tel ka asli bottle icon (emoji nahi)
+                setImageResource(iconRes); scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(ctx.dp(11), ctx.dp(9), ctx.dp(11), ctx.dp(9))
+                layoutParams = LinearLayout.LayoutParams(ctx.dp(58), ctx.dp(58))
+            }
+        } else TextView(ctx).apply {
             text = categoryEmoji(code); textSize = 26f; gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(ctx.dp(58), ctx.dp(58))
         }
@@ -135,4 +154,47 @@ fun LinearLayout.setupCategoryTiles(onSelect: (String?) -> Unit) {
         addView(col)
     }
     select(0)
+}
+
+
+// ---------------- order items with photo + brand ----------------
+/** Order ke har item ki photo, naam, brand, unit, qty aur total dikhao. */
+fun LinearLayout.renderOrderItems(items: List<com.mohallamart.app.data.OrderItem>?) {
+    removeAllViews()
+    val inf = LayoutInflater.from(context)
+    items.orEmpty().forEach { it0 ->
+        val v = com.mohallamart.app.databinding.ItemOrderLineBinding.inflate(inf, this, false)
+        v.img.loadUrl(it0.imageUrl)
+        v.tvName.text = it0.name
+        val meta = listOfNotNull(it0.brand?.takeIf { x -> x.isNotBlank() }, it0.unit?.takeIf { x -> x.isNotBlank() }).joinToString(" • ")
+        v.tvMeta.text = meta
+        v.tvMeta.show(meta.isNotEmpty())
+        v.tvQty.text = "${rupee(it0.price)} × ${it0.qty}"
+        v.tvTotal.text = rupee(it0.lineTotal)
+        addView(v.root)
+    }
+}
+
+/** List card me chhoti photos ki patti (max tak), baaki "+N". */
+fun LinearLayout.renderThumbs(items: List<com.mohallamart.app.data.OrderItem>?, max: Int = 4) {
+    removeAllViews()
+    val list = items.orEmpty()
+    val size = context.dp(44)
+    list.take(max).forEach { it0 ->
+        val iv = ImageView(context)
+        iv.scaleType = ImageView.ScaleType.CENTER_CROP
+        iv.setBackgroundResource(R.drawable.bg_thumb)
+        iv.clipToOutline = true
+        iv.loadUrl(it0.imageUrl)
+        addView(iv, LinearLayout.LayoutParams(size, size).apply { marginEnd = context.dp(6) })
+    }
+    if (list.size > max) {
+        addView(TextView(context).apply {
+            text = "+${list.size - max}"
+            setTextColor(context.getColor(R.color.mm_muted))
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+        })
+    }
+    show(list.isNotEmpty())
 }

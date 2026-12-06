@@ -92,3 +92,16 @@ Build fail ho to: `gh run view "$RUN" --log-failed | tail -60`
 ## Dhyan do
 - Free Render pehli request par 30-60 sec le sakta hai (app 60 sec tak ruka rehta hai).
 - Photos ≤150KB karke DB me jaati hain. Product naam/photo Open Food Facts se auto aata hai.
+
+## v2.1 additions
+
+**Email (approval / rejection / support)** — Render free blocks SMTP, so mail goes over HTTPS via Brevo:
+set `BREVO_API_KEY`, `MAIL_FROM` (a sender verified in Brevo) and optionally `SUPPORT_EMAIL` (default sarimkhan97888@gmail.com) in Render env.
+Without them, mails are only logged; in-app popup + push still work.
+
+**New endpoints**: `POST /api/support`, `GET /api/support/mine`, `GET /api/admin/support`, `POST /api/admin/support/{id}/done`, `GET /api/products/suggest`.
+The `support_messages` table and `pg_trgm` extension are created automatically at startup.
+
+**App**: Support / Privacy / Rules / About screens (Profile), photo + brand in all order screens, Cash/UPI selector on the delivery screen,
+themed popups (`MmDialog`), real loading dialog, edible-oil category icon, related-item search, barcode auto-fill with photo + name suggestions,
+approval watcher (popup + notification when the shop is approved).

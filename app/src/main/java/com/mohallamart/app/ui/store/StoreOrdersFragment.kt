@@ -1,5 +1,6 @@
 package com.mohallamart.app.ui.store
 
+import com.mohallamart.app.util.renderThumbs
 import com.mohallamart.app.util.skeletonRow
 import com.mohallamart.app.util.emptyState
 import com.mohallamart.app.util.brand
@@ -75,7 +76,8 @@ class StoreOrdersFragment : Fragment() {
         v.tvStatus.setBackgroundResource(statusBg(o.orderStatus))
         v.tvCustomer.text = "👤 ${o.customerName ?: ""}"
         v.tvArea.text = "📍 ${o.customerAddress ?: ""}" + (o.distanceKm?.let { " • ${kmText(it)}" } ?: "")
-        v.tvItems.text = o.items?.joinToString(", ") { "${it.name} x${it.qty}" } ?: ""
+        v.thumbs.renderThumbs(o.items)
+        v.tvItems.text = o.items?.joinToString(", ") { it.name + (it.brand?.takeIf { x -> x.isNotBlank() }?.let { x -> " ($x)" } ?: "") + " x${it.qty}" } ?: ""
         val pay = when (o.paymentPref) { "UPI" -> "UPI"; "COD" -> tr("Cash", "कैश"); else -> "-" }
         v.tvTotal.text = "${rupee(o.totalAmount)} • $pay • ${o.createdAt.prettyTime()}"
         v.root.setOnClickListener {

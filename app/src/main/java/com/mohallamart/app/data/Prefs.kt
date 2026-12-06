@@ -73,6 +73,11 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("is_admin", false)
         set(v) = sp.edit().putBoolean("is_admin", v).apply()
 
+    /** Dukaan ka aakhri jana hua status (PENDING/APPROVED/REJECTED) - approve hone par "badhai" dikhane ke liye. */
+    var lastStoreStatus: String
+        get() = str("last_store_status")
+        set(v) = put("last_store_status", v)
+
     val loggedIn: Boolean get() = token != null
     /** Customer profile complete = phone + location saved */
     val hasProfile: Boolean get() = userPhone.isNotEmpty() && lat != null && lng != null

@@ -4,6 +4,7 @@ import com.mohallamart.app.util.skeletonRow
 import com.mohallamart.app.util.emptyState
 import com.mohallamart.app.util.brand
 import com.mohallamart.app.util.Loading
+import com.mohallamart.app.util.MmDialog
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import android.view.WindowManager
@@ -162,16 +163,14 @@ class StoreProductsFragment : Fragment() {
     }
 
     private fun confirmDelete(item: InventoryItem) {
-        MaterialAlertDialogBuilder(requireContext())
-            .setMessage(tr("Remove '${item.name}' from your shop?", "'${item.name}' को अपनी दुकान से हटाएँ?"))
-            .setPositiveButton(tr("Yes, remove", "हाँ, हटाएँ")) { _, _ ->
-                viewLifecycleOwner.lifecycleScope.launch {
-                    apiCall { Net.api.deleteInventory(item.inventoryId) }.onFailure { fail(it) }
-                    loadList()
-                }
+        MmDialog.show(requireContext(), "🗑️", tr("Remove product?", "प्रोडक्ट हटाएँ?"),
+            tr("Remove '${item.name}' from your shop?", "'${item.name}' को अपनी दुकान से हटाएँ?"),
+            tr("Yes, remove", "हाँ, हटाएँ"), tr("No", "नहीं"), danger = true) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                apiCall { Net.api.deleteInventory(item.inventoryId) }.onFailure { fail(it) }
+                loadList()
             }
-            .setNegativeButton(tr("No", "नहीं"), null)
-            .show()
+        }
     }
 
     // ---------------- barcode -> add popup ----------------
@@ -193,6 +192,7 @@ class StoreProductsFragment : Fragment() {
         val d = DialogAddProductBinding.inflate(layoutInflater)
         dlg = d
         dlgImageUrl = master?.imageUrl
+        val sheetRef = arrayOfNulls<BottomSheetDialog>(1)
         d.spCategory.adapter = ArrayAdapter(ctx, android.R.layout.simple_spinner_dropdown_item, Categories.all.map { Categories.label(it) })
 
         if (master != null) {
@@ -204,22 +204,31 @@ class StoreProductsFragment : Fragment() {
             } + (if (existing == null && suggested != null && suggested != master.mrp)
                 "\n" + tr("Other shops sell it around ${rupee(suggested)}.", "दूसरी दुकानें इसे लगभग ${rupee(suggested)} में बेचती हैं।") else "")
             d.etName.setText(master.name); d.etName.isEnabled = false
-            d.etUnit.setText(master.unit ?: ""); d.etUnit.isEnabled = false
+            d.etUnit.setText(master.unit ?: ""); d.etUnit.isEnabled = master.unit.isNullOrBlank()   // khaali ho to bharne do
             d.spCategory.setSelection(Categories.all.indexOf(master.category).coerceAtLeast(0))
-            d.spCategory.isEnabled = false
+            d.spCategory.isEnabled = Categories.all.indexOf(master.category) < 0
+            if (d.etName.text.isNullOrBlank()) d.etName.isEnabled = true
             d.etMrp.setText(if (master.mrp > 0) master.mrp.toString() else "")
             d.etMrp.isEnabled = master.mrp == 0          // MRP pata ho to badalne nahi dete
             d.etPrice.setText((existing?.customPrice ?: suggested ?: master.mrp.takeIf { it > 0 })?.toString() ?: "")
             d.ivProduct.loadUrl(master.imageUrl)
-            d.btnPhoto.show(false)
+            // photo na mili ho to dukaandaar khud laga sake
+            val noPhoto = master.imageUrl.isNullOrBlank()
+            d.btnPhoto.show(noPhoto)
+            if (noPhoto) {
+                d.btnPhoto.text = tr("📷 Add product photo", "📷 प्रोडक्ट की फ़ोटो लगाएँ")
+                d.btnPhoto.setOnClickListener { pickLauncher.launch("image/*") }
+            }
         } else {
             d.tvDlgTitle.text = tr("New Product Entry", "नया प्रोडक्ट जोड़ें")
             d.tvDlgInfo.text = tr("This barcode isn't in the catalog. Fill in the details — it will help other shops too.", "यह बारकोड कैटलॉग में नहीं है। विवरण भरें, यह दूसरी दुकानों के भी काम आएगा।")
             d.btnPhoto.setOnClickListener { pickLauncher.launch("image/*") }
+            setupSuggestions(d, barcode, sheetRef)
         }
 
         d.btnSave.text = tr("Save to Shop", "दुकान में सहेजें")
         val sheet = BottomSheetDialog(ctx)
+        sheetRef[0] = sheet
         sheet.setContentView(d.root)
         sheet.behavior.state = BottomSheetBehavior.STATE_EXPANDED
         sheet.behavior.skipCollapsed = true
@@ -249,7 +258,8 @@ class StoreProductsFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             val r = apiCall {
                 if (master != null) {
-                    Net.api.addFromMaster(AddFromMasterIn(master.id, price, if (mrp > 0 && master.mrp == 0) mrp else null))
+                    Net.api.addFromMaster(AddFromMasterIn(master.id, price, if (mrp > 0 && master.mrp == 0) mrp else null,
+                        if (master.imageUrl.isNullOrBlank()) dlgImageUrl else null))
                 } else {
                     Net.api.newProduct(NewProductIn(barcode, name, null, unit, category, mrp, price, dlgImageUrl))
                 }
@@ -260,6 +270,34 @@ class StoreProductsFragment : Fragment() {
                 context?.toast(tr("Added to your shop ✅", "दुकान में जुड़ गया ✅"))
                 loadList()
             }.onFailure { fail(it) }
+        }
+    }
+
+    /** Naam likhte hi catalog ke milte-julte products chips me; chip dabao to sab auto-fill. */
+    private fun setupSuggestions(d: DialogAddProductBinding, barcode: String, sheetRef: Array<BottomSheetDialog?>) {
+        var job: Job? = null
+        d.etName.doAfterTextChanged { t ->
+            job?.cancel()
+            val q = t?.toString()?.trim().orEmpty()
+            if (q.length < 3) { d.tvSuggest.show(false); d.scrollSuggest.show(false); return@doAfterTextChanged }
+            job = viewLifecycleOwner.lifecycleScope.launch {
+                delay(450)
+                apiCall { Net.api.suggestProducts(q) }.onSuccess { list ->
+                    if (_b == null || dlg !== d) return@onSuccess
+                    d.chipSuggest.removeAllViews()
+                    list.take(8).forEach { m ->
+                        d.chipSuggest.addView(com.google.android.material.chip.Chip(requireContext()).apply {
+                            text = listOfNotNull(m.name, m.unit?.takeIf { it.isNotBlank() }).joinToString(" • ")
+                            setOnClickListener {
+                                sheetRef[0]?.dismiss()
+                                showAddDialog(barcode, m, null, false, null)
+                            }
+                        })
+                    }
+                    d.tvSuggest.text = tr("Already in the catalog? Tap to fill everything:", "कैटलॉग में पहले से है? दबाकर सब भरें:")
+                    d.tvSuggest.show(list.isNotEmpty()); d.scrollSuggest.show(list.isNotEmpty())
+                }
+            }
         }
     }
 

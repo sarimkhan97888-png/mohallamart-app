@@ -17,8 +17,11 @@ import math
 import os
 import re
 import secrets
+import smtplib
+import ssl
 import time
 from collections import deque
+from email.message import EmailMessage
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Optional
@@ -53,6 +56,22 @@ if _raw_sa:
 JWT_TTL = 60 * 60 * 24 * 60  # 60 din
 MAX_IMG_BYTES = 150_000
 MAX_IMGS_PER_USER = 40
+
+# ---- email (optional). Render FREE par SMTP port band hota hai, isliye HTTPS wali Brevo API use hoti hai.
+#   BREVO_API_KEY  Brevo (brevo.com, free 300 mail/din) -> SMTP & API -> API keys
+#   MAIL_FROM      Brevo me verify kiya hua sender email (jaise tumhara gmail)
+#   SUPPORT_EMAIL  support / admin mail yahan aati hai (default: owner ka gmail)
+BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "").strip()
+MAIL_FROM = os.environ.get("MAIL_FROM", "").strip() or "sarimkhan97888@gmail.com"
+SUPPORT_EMAIL = os.environ.get("SUPPORT_EMAIL", "").strip() or "sarimkhan97888@gmail.com"
+# (sirf paid/VPS hosting ke liye) SMTP fallback
+SMTP_USER = os.environ.get("SMTP_USER", "").strip()
+SMTP_PASS = os.environ.get("SMTP_PASS", "").replace(" ", "").strip()
+SMTP_HOST = os.environ.get("SMTP_HOST", "").strip() or "smtp.gmail.com"
+try:
+    SMTP_PORT = int(os.environ.get("SMTP_PORT", "") or 587)
+except ValueError:
+    SMTP_PORT = 587
 
 PHONE_RE = re.compile(r"^[6-9]\d{9}$")
 UPI_RE = re.compile(r"^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$")
@@ -109,6 +128,18 @@ M = {
  "too_large": ("Request is too large", "अनुरोध बहुत बड़ा है"),
  "https_required": ("HTTPS is required", "HTTPS ज़रूरी है"),
  "invalid_field": ("Invalid value for '{field}'", "'{field}' का मान गलत है"),
+ "support_cat": ("Choose a valid support topic", "सही विषय चुनें"),
+ "support_limit": ("You have sent many messages today. Please wait for our reply.", "आपने आज बहुत संदेश भेज दिए हैं। कृपया हमारे जवाब का इंतज़ार करें।"),
+ "support_not_found": ("Message not found", "संदेश नहीं मिला"),
+ # ---- email (subject _s, body _b) ----
+ "mail_approved_s": ("🎉 Your shop is approved - MohallaMart", "🎉 आपकी दुकान मंज़ूर हो गई - MohallaMart"),
+ "mail_approved_b": ("Hello {owner},\n\nGood news! Your shop \"{shop}\" has been approved.\n\nOpen the MohallaMart app -> Profile -> \"Open My Shop Panel\" to add products, go online and receive orders.\n\nNeed help? Reply to this email or use Profile -> Support in the app.\n\n- Team MohallaMart",
+                     "नमस्ते {owner},\n\nखुशखबरी! आपकी दुकान \"{shop}\" मंज़ूर हो गई है।\n\nMohallaMart ऐप खोलें -> प्रोफ़ाइल -> \"मेरी दुकान का पैनल खोलें\" पर जाकर प्रोडक्ट जोड़ें, ऑनलाइन हों और ऑर्डर पाएँ।\n\nमदद चाहिए? इस ईमेल का जवाब दें या ऐप में प्रोफ़ाइल -> सपोर्ट इस्तेमाल करें।\n\n- टीम MohallaMart"),
+ "mail_rejected_s": ("Update on your shop request - MohallaMart", "आपके दुकान अनुरोध की जानकारी - MohallaMart"),
+ "mail_rejected_b": ("Hello {owner},\n\nYour shop request \"{shop}\" could not be approved.\nReason: {reason}\n\nYou can fix this and send the request again from the app (Profile -> Request again).\n\n- Team MohallaMart",
+                     "नमस्ते {owner},\n\nआपकी दुकान \"{shop}\" का अनुरोध मंज़ूर नहीं हो सका।\nकारण: {reason}\n\nआप इसे ठीक करके ऐप (प्रोफ़ाइल -> दोबारा अनुरोध करें) से फिर भेज सकते हैं।\n\n- टीम MohallaMart"),
+ "admin_support_t": ("💬 New support message", "💬 नया सपोर्ट संदेश"),
+ "admin_support_b": ("{who}: {text}", "{who}: {text}"),
  # ---- push notifications (title _t, body _b) ----
  "new_order_t": ("🛎️ New order received!", "🛎️ नया ऑर्डर आया है!"),
  "new_order_b": ("{code} • ₹{total} • {name}", "{code} • ₹{total} • {name}"),
@@ -171,12 +202,47 @@ async def _init_conn(conn):
     await conn.set_type_codec("jsonb", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
 
 
+HAS_TRGM = False   # pg_trgm mile to galat spelling wali search (pasat -> pasta) bhi chalti hai
+
+SUPPORT_DDL = """
+CREATE TABLE IF NOT EXISTS support_messages (
+    id          BIGSERIAL PRIMARY KEY,
+    user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    category    VARCHAR(10) NOT NULL CHECK (category IN ('ORDER','PAYMENT','OTHER')),
+    order_code  VARCHAR(20),
+    message     VARCHAR(1000) NOT NULL,
+    status      VARCHAR(10) NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','DONE')),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_support_user ON support_messages (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_support_status ON support_messages (status, created_at DESC);
+"""
+
+
+async def ensure_schema(p: asyncpg.Pool):
+    """Naye tables apne aap bana deta hai, taaki Neon me schema.sql dobara na chalana pade."""
+    global HAS_TRGM
+    try:
+        async with p.acquire() as c:
+            await c.execute(SUPPORT_DDL)
+    except Exception as e:  # noqa
+        print("WARNING: support table nahi ban saki:", repr(e))
+    try:
+        async with p.acquire() as c:
+            await c.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+            HAS_TRGM = bool(await c.fetchval("SELECT 1 FROM pg_extension WHERE extname='pg_trgm'"))
+    except Exception as e:  # noqa
+        print("INFO: pg_trgm nahi mila, fuzzy search band:", repr(e))
+        HAS_TRGM = False
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # statement_cache_size=0 => Neon pooled (pgbouncer) endpoint ke saath chalta hai
     app.state.pool = await asyncpg.create_pool(
         DATABASE_URL, min_size=1, max_size=5, statement_cache_size=0, init=_init_conn
     )
+    await ensure_schema(app.state.pool)
     yield
     await app.state.pool.close()
 
@@ -197,7 +263,7 @@ SEC_HEADERS = [
     (b"referrer-policy", b"no-referrer"),
     (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
 ]
-RATE_RULES = [("/api/auth/", 20, 60), ("/api/upload", 20, 60), ("/api/admin/", 120, 60)]
+RATE_RULES = [("/api/auth/", 20, 60), ("/api/upload", 20, 60), ("/api/support", 20, 60), ("/api/admin/", 120, 60)]
 RATE_DEFAULT = (300, 60)
 _hits: dict = {}
 
@@ -443,6 +509,150 @@ async def notify_admins(shop: str, owner: str):
         await push(r["id"], "ADMIN_NEW_STORE", "admin_new_store", shop=shop, owner=owner)
 
 
+# ------------------------------------------------------------------ email (fire-and-forget)
+def _smtp_send(to: str, subject: str, body: str):
+    m = EmailMessage()
+    m["From"] = f"MohallaMart <{SMTP_USER}>"
+    m["To"] = to
+    m["Subject"] = subject
+    m.set_content(body)
+    ctx = ssl.create_default_context()
+    if SMTP_PORT == 465:
+        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ctx, timeout=15) as s:
+            s.login(SMTP_USER, SMTP_PASS)
+            s.send_message(m)
+    else:
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as s:
+            s.starttls(context=ctx)
+            s.login(SMTP_USER, SMTP_PASS)
+            s.send_message(m)
+
+
+async def send_email(to: Optional[str], subject: str, body: str, reply_to: Optional[str] = None):
+    """Kabhi exception nahi uthata. Brevo key ho to HTTPS API, warna SMTP (agar SMTP_USER/PASS diye ho), warna chup."""
+    if not to:
+        return
+    try:
+        if BREVO_API_KEY:
+            payload = {"sender": {"name": "MohallaMart", "email": MAIL_FROM}, "to": [{"email": to}],
+                       "subject": subject, "textContent": body}
+            if reply_to:
+                payload["replyTo"] = {"email": reply_to}
+            async with httpx.AsyncClient(timeout=15) as cl:
+                r = await cl.post("https://api.brevo.com/v3/smtp/email", json=payload,
+                                  headers={"api-key": BREVO_API_KEY, "accept": "application/json"})
+            if r.status_code >= 300:
+                print("email error (brevo):", r.status_code, r.text[:200])
+        elif SMTP_USER and SMTP_PASS:
+            await run_in_threadpool(_smtp_send, to, subject, body)
+        else:
+            print("INFO: email nahi bheja (BREVO_API_KEY ya SMTP_USER/SMTP_PASS set nahi)")
+    except Exception as e:  # noqa
+        print("email error:", repr(e))
+
+
+async def notify_store_decision(user_id: int, shop: str, approved: bool, reason: Optional[str] = None):
+    """Dukaan approve/reject hone par owner ke Gmail par mail (uski bhasha me). Push alag se jata hai."""
+    try:
+        async with pool().acquire() as c:
+            u = await c.fetchrow("SELECT email, name, lang FROM users WHERE id=$1", user_id)
+        if not u or not u["email"]:
+            return
+        lang = u["lang"] or "en"
+        k = "mail_approved" if approved else "mail_rejected"
+        owner = u["name"] or u["email"].split("@")[0]
+        await send_email(u["email"], msg(k + "_s", lang), msg(k + "_b", lang, owner=owner, shop=shop, reason=reason or "-"))
+    except Exception as e:  # noqa
+        print("notify_store_decision error:", repr(e))
+
+
+async def notify_support(row, who: str, email: Optional[str]):
+    """Naya support message: DB me ho chuka hai; admin ko push + SUPPORT_EMAIL par mail."""
+    try:
+        cat = {"ORDER": "Order", "PAYMENT": "Payment", "OTHER": "Other"}.get(row["category"], row["category"])
+        text = row["message"]
+        body = (f"New support message #{row['id']}\n\nFrom: {who} <{email or '-'}>\nTopic: {cat}\n"
+                f"Order: {row['order_code'] or '-'}\n\n{text}\n")
+        await send_email(SUPPORT_EMAIL, f"[MohallaMart Support] {cat} - {who}", body, reply_to=email)
+        if FIREBASE_SA and ADMIN_EMAILS:
+            async with pool().acquire() as c:
+                ids = await c.fetch("SELECT id FROM users WHERE lower(email) = ANY($1::text[])", list(ADMIN_EMAILS))
+            for r in ids:
+                await push(r["id"], "ADMIN_SUPPORT", "admin_support", who=who, text=text[:80])
+    except Exception as e:  # noqa
+        print("notify_support error:", repr(e))
+
+
+# ------------------------------------------------------------------ smart search (related + galat spelling)
+# Ek group = aapas me milte-julte saman. "pasta" likho to noodles/macaroni/maggi bhi dikhe (par pasta sabse upar).
+RELATED_GROUPS = [
+    {"pasta", "macaroni", "noodle", "noodles", "spaghetti", "vermicelli", "sevai", "semiya", "maggi", "yippee",
+     "penne", "chowmein", "hakka", "पास्ता", "नूडल्स", "मैगी", "सेवई"},
+    {"atta", "flour", "maida", "besan", "sooji", "suji", "rava", "wheat", "आटा", "मैदा", "बेसन", "सूजी"},
+    {"rice", "chawal", "basmati", "poha", "चावल", "पोहा"},
+    {"dal", "daal", "pulse", "pulses", "lentil", "toor", "moong", "masoor", "chana", "urad", "arhar", "rajma", "दाल", "चना", "राजमा"},
+    {"oil", "tel", "ghee", "refined", "mustard", "sunflower", "soyabean", "soybean", "groundnut", "desi", "तेल", "घी", "सरसों"},
+    {"biscuit", "biscuits", "cookie", "cookies", "cracker", "marie", "rusk", "बिस्कुट"},
+    {"chips", "namkeen", "kurkure", "bhujia", "snack", "snacks", "wafer", "lays", "mixture", "sev", "नमकीन", "चिप्स"},
+    {"tea", "chai", "patti", "coffee", "चाय", "कॉफ़ी", "कॉफी"},
+    {"milk", "doodh", "curd", "dahi", "paneer", "cheese", "dairy", "lassi", "cream", "yogurt", "दूध", "दही", "पनीर"},
+    {"soap", "sabun", "detergent", "surf", "washing", "dishwash", "cleaner", "vim", "साबुन", "सर्फ"},
+    {"shampoo", "conditioner", "hair", "शैम्पू"},
+    {"toothpaste", "colgate", "pepsodent", "toothbrush", "dental", "mouthwash", "टूथपेस्ट"},
+    {"cold", "drink", "cola", "pepsi", "coke", "sprite", "fanta", "soda", "juice", "maaza", "frooti", "slice", "थम्स"},
+    {"chocolate", "candy", "toffee", "kitkat", "munch", "eclairs", "sweet", "sweets", "चॉकलेट", "टॉफी"},
+    {"sauce", "ketchup", "mayonnaise", "vinegar", "pickle", "achar", "jam", "सॉस", "अचार"},
+    {"masala", "spice", "spices", "mirch", "haldi", "turmeric", "jeera", "dhania", "chilli", "garam", "मसाला", "मिर्च", "हल्दी", "जीरा"},
+    {"sugar", "cheeni", "sakkar", "jaggery", "gud", "salt", "namak", "चीनी", "गुड़", "नमक"},
+    {"bread", "pav", "bun", "toast", "cake", "ब्रेड", "पाव"},
+    {"egg", "eggs", "anda", "अंडा"},
+]
+
+
+def _like_escape(s: str) -> str:
+    return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def search_terms(q: str):
+    """(seedhe shabd, related shabd). Dono lowercase."""
+    q = re.sub(r"\s+", " ", q.strip().lower())[:60]
+    tokens = [t for t in q.split(" ") if t]
+    direct = {q, *tokens}
+    related: set = set()
+    for g in RELATED_GROUPS:
+        for t in tokens:
+            if len(t) < 3:
+                continue
+            if any(w == t or w.startswith(t) or (len(w) >= 4 and t.startswith(w)) for w in g):
+                related |= g
+                break
+    related -= direct
+    return sorted(direct), sorted(related)
+
+
+def smart_search(q: Optional[str], name_sql: str, brand_sql: str, args: list):
+    """-> (WHERE ka tukda, ORDER BY ke liye rank). args list me values jodta hai.
+    rank: 0 = naam usi se shuru, 1 = naam/brand me wo shabd, 2 = related ya galat-spelling wala match."""
+    if not q or not q.strip():
+        return "TRUE", "0"
+    direct, related = search_terms(q)
+    starts = [_like_escape(d) + "%" for d in direct]
+    contains = ["%" + _like_escape(d) + "%" for d in direct]
+    allc = contains + ["%" + _like_escape(r) + "%" for r in related]
+    args.extend([starts, contains, allc])
+    n = len(args)
+    s_i, c_i, a_i = n - 2, n - 1, n
+    cond = (f"({name_sql} ILIKE ANY(${a_i}::text[]) OR COALESCE({brand_sql}, '') ILIKE ANY(${a_i}::text[])")
+    rank = (f"(CASE WHEN {name_sql} ILIKE ANY(${s_i}::text[]) THEN 0 "
+            f"WHEN {name_sql} ILIKE ANY(${c_i}::text[]) OR COALESCE({brand_sql}, '') ILIKE ANY(${c_i}::text[]) THEN 1 ELSE 2 END)")
+    qq = re.sub(r"\s+", " ", q.strip().lower())[:60]
+    if HAS_TRGM and len(qq) >= 4:
+        args.append(qq)
+        cond += f" OR word_similarity(${len(args)}::text, lower({name_sql})) >= 0.5"
+    cond += ")"
+    return cond, rank
+
+
 # ------------------------------------------------------------------ models
 def _phone(v: str) -> str:
     v = v.strip()
@@ -526,10 +736,43 @@ class StoreUpdateIn(Strict):
         return v
 
 
+def _img_ref(v: Optional[str]) -> Optional[str]:
+    """Product photo sirf humare upload (/img/N) ya https link ho sakti hai."""
+    if v is None or v == "":
+        return None
+    v = v.strip()
+    if re.match(r"^/img/\d{1,12}$", v) or (v.startswith("https://") and len(v) <= 300):
+        return v
+    raise ValueError(T("invalid_field", field="image_url"))
+
+
 class AddFromMasterIn(Strict):
     master_product_id: int
     custom_price: int = Field(ge=0, le=100000)
     mrp: Optional[int] = Field(default=None, ge=0, le=100000)
+    image_url: Optional[str] = Field(default=None, max_length=300)    # catalog me photo nahi thi to dukaandaar ki lagayi photo
+    _i = field_validator("image_url")(_img_ref)
+
+
+class SupportIn(Strict):
+    category: str = Field(pattern=r"^(ORDER|PAYMENT|OTHER)$")
+    order_code: Optional[str] = Field(default=None, max_length=20)
+    message: str = Field(min_length=5, max_length=1000)
+
+    @field_validator("order_code")
+    @classmethod
+    def _oc(cls, v):
+        v = (v or "").strip().upper()
+        if not v:
+            return None
+        if not re.match(r"^#?ORD-\d{3,10}$", v):
+            raise ValueError(T("invalid_field", field="order_code"))
+        return v if v.startswith("#") else "#" + v
+
+    @field_validator("message")
+    @classmethod
+    def _m(cls, v):
+        return v.strip()
 
 
 class NewProductIn(Strict):
@@ -541,6 +784,7 @@ class NewProductIn(Strict):
     mrp: int = Field(ge=0, le=100000)
     selling_price: int = Field(ge=0, le=100000)
     image_url: Optional[str] = Field(default=None, max_length=300)
+    _i = field_validator("image_url")(_img_ref)
 
 
 class InventoryPatchIn(Strict):
@@ -787,9 +1031,8 @@ async def nearby_products(lat: float = Query(ge=-90, le=90), lng: float = Query(
     dlng = radius_km / (111.0 * max(0.01, abs(math.cos(math.radians(lat)))))
     args: list = [lat, lng, dlat, dlng, radius_km]
     extra = ""
-    if q and q.strip():
-        args.append(f"%{q.strip()}%")
-        extra += f" AND COALESCE(i.custom_name, m.name) ILIKE ${len(args)}"
+    cond, rank = smart_search(q, "COALESCE(i.custom_name, m.name)", "m.brand", args)
+    extra += f" AND {cond}"
     if category:
         args.append(category)
         extra += f" AND m.category = ${len(args)}"
@@ -798,7 +1041,7 @@ async def nearby_products(lat: float = Query(ge=-90, le=90), lng: float = Query(
         SELECT DISTINCT ON (m.id)
                i.id AS inventory_id, COALESCE(i.custom_name, m.name) AS name, m.brand, m.unit, m.category,
                m.mrp, i.custom_price AS price, m.image_url, s.id AS store_id, s.shop_name,
-               ROUND(({dist})::numeric, 2)::float8 AS distance_km
+               ROUND(({dist})::numeric, 2)::float8 AS distance_km, {rank} AS rank
         FROM store_inventory i
         JOIN master_products m ON m.id = i.master_product_id
         JOIN stores s ON s.id = i.store_id
@@ -810,11 +1053,16 @@ async def nearby_products(lat: float = Query(ge=-90, le=90), lng: float = Query(
           {extra}
         ORDER BY m.id, {dist} ASC
       ) t
-      ORDER BY distance_km ASC, name ASC
+      ORDER BY rank ASC, distance_km ASC, name ASC
       LIMIT 150"""
     async with pool().acquire() as c:
         rows = await c.fetch(sql, *args)
-    return [dict(r) for r in rows]
+    out = []
+    for r in rows:
+        d = dict(r)
+        d.pop("rank", None)
+        out.append(d)
+    return out
 
 
 async def _user_loc(c, uid: int):
@@ -833,17 +1081,17 @@ async def store_catalog(store_id: int, q: Optional[str] = None, category: Option
             raise HTTPException(404, T("store_not_found"))
         ulat, ulng = await _user_loc(c, uid)
         conds, args = ["i.store_id=$1", "i.in_stock = TRUE"], [store_id]
-        if q and q.strip():
-            args.append(f"%{q.strip()}%")
-            conds.append(f"COALESCE(i.custom_name, m.name) ILIKE ${len(args)}")
+        cond, rank = smart_search(q, "COALESCE(i.custom_name, m.name)", "m.brand", args)
+        conds.append(cond)
         if category:
             args.append(category)
             conds.append(f"m.category = ${len(args)}")
+        order = f"{rank}, name" if (q and q.strip()) else "m.category, name"
         rows = await c.fetch(
             f"""SELECT i.id AS inventory_id, COALESCE(i.custom_name, m.name) AS name, m.brand, m.unit, m.category,
                        m.mrp, i.custom_price AS price, m.image_url, i.store_id
                 FROM store_inventory i JOIN master_products m ON m.id = i.master_product_id
-                WHERE {' AND '.join(conds)} ORDER BY m.category, name LIMIT 300""", *args)
+                WHERE {' AND '.join(conds)} ORDER BY {order} LIMIT 300""", *args)
         cats = await c.fetch(
             """SELECT DISTINCT m.category FROM store_inventory i JOIN master_products m ON m.id=i.master_product_id
                WHERE i.store_id=$1 AND i.in_stock ORDER BY 1""", store_id)
@@ -899,7 +1147,7 @@ async def place_order(o: OrderIn, bg: BackgroundTasks, uid: int = Depends(uid_de
             for it in o.items:
                 merged[it.inventory_id] = merged.get(it.inventory_id, 0) + it.qty
             rows = await c.fetch(
-                """SELECT i.id, COALESCE(i.custom_name, m.name) AS name, m.unit, m.image_url,
+                """SELECT i.id, COALESCE(i.custom_name, m.name) AS name, m.brand, m.unit, m.image_url,
                           i.custom_price AS price, i.in_stock
                    FROM store_inventory i JOIN master_products m ON m.id=i.master_product_id
                    WHERE i.store_id=$1 AND i.id = ANY($2::bigint[])""", o.store_id, list(merged.keys()))
@@ -913,8 +1161,8 @@ async def place_order(o: OrderIn, bg: BackgroundTasks, uid: int = Depends(uid_de
                 qty = min(qty, 50)
                 line = r["price"] * qty
                 subtotal += line
-                items.append({"inventory_id": inv_id, "name": r["name"], "unit": r["unit"], "price": r["price"],
-                              "qty": qty, "line_total": line, "image_url": r["image_url"]})
+                items.append({"inventory_id": inv_id, "name": r["name"], "brand": r["brand"], "unit": r["unit"],
+                              "price": r["price"], "qty": qty, "line_total": line, "image_url": r["image_url"]})
             if bad:
                 raise HTTPException(409, T("out_of_stock_items", items=", ".join(bad)))
             if subtotal < s["min_order_amount"]:
@@ -937,20 +1185,44 @@ _ORDER_WITH_STORE = """SELECT o.*, s.shop_name, s.phone AS store_phone
                        FROM orders o JOIN stores s ON s.id=o.store_id"""
 
 
+async def enrich_orders(c, rows: list) -> list:
+    """Order ke saman me photo/brand na ho (purane order) to catalog se bhar do, taaki "kaun sa pasta" dikhe."""
+    need = set()
+    for r in rows:
+        for it in (r.get("items_json") or []):
+            if isinstance(it, dict) and it.get("inventory_id") and (not it.get("image_url") or not it.get("brand")):
+                need.add(int(it["inventory_id"]))
+    if not need:
+        return rows
+    info = await c.fetch(
+        """SELECT i.id, m.image_url, m.brand FROM store_inventory i
+           JOIN master_products m ON m.id=i.master_product_id WHERE i.id = ANY($1::bigint[])""", list(need))
+    by = {r["id"]: r for r in info}
+    for r in rows:
+        for it in (r.get("items_json") or []):
+            x = by.get(it.get("inventory_id")) if isinstance(it, dict) else None
+            if x:
+                if not it.get("image_url"):
+                    it["image_url"] = x["image_url"]
+                if not it.get("brand"):
+                    it["brand"] = x["brand"]
+    return rows
+
+
 @app.get("/api/orders")
 async def my_orders(uid: int = Depends(uid_dep), limit: int = Query(default=40, le=100)):
     async with pool().acquire() as c:
         rows = await c.fetch(f"{_ORDER_WITH_STORE} WHERE o.user_id=$1 ORDER BY o.created_at DESC LIMIT $2", uid, limit)
-    return [dict(r) for r in rows]
+        return await enrich_orders(c, [dict(r) for r in rows])
 
 
 @app.get("/api/orders/{order_id}")
 async def my_order(order_id: int, uid: int = Depends(uid_dep)):
     async with pool().acquire() as c:
         row = await c.fetchrow(f"{_ORDER_WITH_STORE} WHERE o.id=$1 AND o.user_id=$2", order_id, uid)
-    if not row:
-        raise HTTPException(404, T("order_not_found"))
-    return dict(row)
+        if not row:
+            raise HTTPException(404, T("order_not_found"))
+        return (await enrich_orders(c, [dict(row)]))[0]
 
 
 async def transition(order_id: int, allowed: list, set_sql: str, args: list,
@@ -1031,7 +1303,12 @@ CATEGORY_HINTS = [
 ]
 OFF_SOURCES = ["https://world.openfoodfacts.org", "https://world.openbeautyfacts.org", "https://world.openproductsfacts.org"]
 OFF_FIELDS = ("product_name,product_name_en,product_name_hi,generic_name,brands,quantity,image_front_small_url,"
-              "image_front_url,image_url,categories_tags,categories")
+              "image_front_url,image_small_url,image_thumb_url,image_url,selected_images,categories_tags,categories")
+UNIT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(kg|kgs|g|gm|gms|gram|grams|ml|l|ltr|litre|liter|pcs|pc|pack)\b", re.I)
+
+
+def _https_url(u) -> Optional[str]:
+    return u if isinstance(u, str) and u.startswith("https://") and len(u) < 300 else None
 
 
 def guess_category(text: str) -> str:
@@ -1040,6 +1317,24 @@ def guess_category(text: str) -> str:
         if any(w in t for w in words):
             return cat
     return "Anya"
+
+
+def _off_image(p: dict) -> Optional[str]:
+    for k in ("image_front_small_url", "image_front_url", "image_small_url", "image_thumb_url", "image_url"):
+        u = _https_url(p.get(k))
+        if u:
+            return u
+    sel = p.get("selected_images")
+    if isinstance(sel, dict):
+        front = sel.get("front")
+        if isinstance(front, dict):
+            for kind in ("small", "display", "thumb"):
+                d = front.get(kind)
+                if isinstance(d, dict):
+                    for u in d.values():
+                        if _https_url(u):
+                            return u
+    return None
 
 
 def parse_off(j) -> Optional[dict]:
@@ -1053,12 +1348,44 @@ def parse_off(j) -> Optional[dict]:
     brand = (p.get("brands") or "").split(",")[0].strip() or None
     if brand and brand.lower() not in name.lower():
         name = f"{brand} {name}"
-    img = next((u for u in (p.get("image_front_small_url"), p.get("image_front_url"), p.get("image_url"))
-                if isinstance(u, str) and u.startswith("https://")), None)
     cats = " ".join(p.get("categories_tags") or []) + " " + (p.get("categories") or "")
     return {"name": name[:150], "brand": brand[:80] if brand else None,
-            "unit": ((p.get("quantity") or "").strip() or "1 pc")[:40], "image_url": img,
+            "unit": ((p.get("quantity") or "").strip() or "1 pc")[:40], "image_url": _off_image(p),
             "category": guess_category(cats + " " + name)}
+
+
+def parse_upcitemdb(j) -> Optional[dict]:
+    """upcitemdb.com (free trial, key nahi) ka jawab -> master product fields (ya None)."""
+    if not isinstance(j, dict):
+        return None
+    items = j.get("items") or []
+    if not items or not isinstance(items[0], dict):
+        return None
+    it = items[0]
+    name = (it.get("title") or "").strip()
+    if not name:
+        return None
+    brand = (it.get("brand") or "").strip() or None
+    if brand and brand.lower() not in name.lower():
+        name = f"{brand} {name}"
+    img = next((u for u in (_https_url(x) for x in (it.get("images") or [])) if u), None)
+    unit = (it.get("size") or "").strip()
+    if not unit:
+        m = UNIT_RE.search(name)
+        unit = m.group(0) if m else "1 pc"
+    return {"name": name[:150], "brand": brand[:80] if brand else None, "unit": unit[:40], "image_url": img,
+            "category": guess_category(f"{it.get('category') or ''} {name}")}
+
+
+def code_variants(code: str) -> list:
+    """Scanner kabhi 12 digit (UPC-A) deta hai, catalog me 13 digit (EAN-13, aage 0) hota hai - dono try karo."""
+    out = [code]
+    if code.isdigit():
+        if len(code) < 13:
+            out.append(code.zfill(13))
+        elif len(code) == 13 and code.startswith("0"):
+            out.append(code[1:])
+    return out[:2]
 
 
 async def _fetch_one(cl: httpx.AsyncClient, base: str, code: str) -> Optional[dict]:
@@ -1069,12 +1396,40 @@ async def _fetch_one(cl: httpx.AsyncClient, base: str, code: str) -> Optional[di
         return None
 
 
-async def off_lookup(code: str) -> Optional[dict]:
-    """Teen free catalogs (food / beauty / products) ek saath; jo pehle priority me mile wahi. Key nahi chahiye."""
+async def _fetch_upc(cl: httpx.AsyncClient, code: str) -> Optional[dict]:
+    if not code.isdigit():
+        return None
     try:
-        async with httpx.AsyncClient(timeout=7, headers={"User-Agent": "MohallaMart/2.0 (kirana app)"}) as cl:
-            results = await asyncio.gather(*[_fetch_one(cl, base, code) for base in OFF_SOURCES])
-        return next((r for r in results if r), None)
+        r = await cl.get("https://api.upcitemdb.com/prod/trial/lookup", params={"upc": code})
+        return parse_upcitemdb(r.json()) if r.status_code == 200 else None
+    except Exception:
+        return None
+
+
+def merge_lookup(results: list) -> Optional[dict]:
+    """Pehle jisme naam mila wahi base; photo/unit kam ho to doosre sources se bhar do."""
+    found = [r for r in results if r]
+    if not found:
+        return None
+    best = dict(found[0])
+    if not best.get("image_url"):
+        best["image_url"] = next((r["image_url"] for r in found if r.get("image_url")), None)
+    if best.get("unit") == "1 pc":
+        best["unit"] = next((r["unit"] for r in found if r.get("unit") and r["unit"] != "1 pc"), "1 pc")
+    if best.get("category") == "Anya":
+        best["category"] = next((r["category"] for r in found if r.get("category") and r["category"] != "Anya"), "Anya")
+    return best
+
+
+async def off_lookup(code: str) -> Optional[dict]:
+    """Teen free catalogs (food / beauty / products) + upcitemdb ek saath. Key nahi chahiye. Photo na mile to doosre se."""
+    try:
+        variants = code_variants(code)
+        async with httpx.AsyncClient(timeout=8, headers={"User-Agent": "MohallaMart/2.1 (kirana app)"}) as cl:
+            jobs = [_fetch_one(cl, base, v) for v in variants for base in OFF_SOURCES]
+            jobs += [_fetch_upc(cl, v) for v in variants]
+            results = await asyncio.gather(*jobs)
+        return merge_lookup(list(results))
     except Exception:
         return None
 
@@ -1094,9 +1449,17 @@ async def by_barcode(code: str, s=Depends(owner_dep)):
                 m = await c.fetchrow(
                     """INSERT INTO master_products (barcode, name, brand, unit, category, mrp, image_url)
                        VALUES ($1,$2,$3,$4,$5,0,$6)
-                       ON CONFLICT (barcode) DO UPDATE SET barcode=EXCLUDED.barcode RETURNING *""",
+                       ON CONFLICT (barcode) DO UPDATE SET image_url=COALESCE(master_products.image_url, EXCLUDED.image_url)
+                       RETURNING *""",
                     code, info["name"], info["brand"], info["unit"], info["category"], info["image_url"])
             from_web = True
+    elif not m["image_url"]:
+        # catalog me hai par photo nahi: dobara online dhundo (pehle photo na mili ho, ab mil jaye)
+        info = await off_lookup(code)
+        if info and info.get("image_url"):
+            async with pool().acquire() as c:
+                m = await c.fetchrow("UPDATE master_products SET image_url=$2 WHERE id=$1 AND image_url IS NULL RETURNING *",
+                                     m["id"], info["image_url"]) or m
     if not m:
         return {"found": False, "barcode": code}
     async with pool().acquire() as c:
@@ -1112,15 +1475,30 @@ async def by_barcode(code: str, s=Depends(owner_dep)):
             "already_in_shop": dict(inv) if inv else None, "suggested_price": suggested}
 
 
+@app.get("/api/products/suggest")
+async def suggest_products(q: str = Query(min_length=2, max_length=60), s=Depends(owner_dep)):
+    """Naam likhne par catalog (doosri dukaanon ke add kiye) se milte-julte products, photo wale pehle."""
+    args: list = []
+    cond, rank = smart_search(q, "m.name", "m.brand", args)
+    async with pool().acquire() as c:
+        rows = await c.fetch(
+            f"""SELECT m.id, m.barcode, m.name, m.brand, m.unit, m.category, m.mrp, m.image_url
+                FROM master_products m WHERE {cond}
+                ORDER BY {rank}, (m.image_url IS NULL), m.name LIMIT 12""", *args)
+    return [dict(r) for r in rows]
+
+
 @app.post("/api/inventory/add")
 async def add_from_master(b: AddFromMasterIn, s=Depends(owner_dep)):
     async with pool().acquire() as c:
         async with c.transaction():
-            m = await c.fetchrow("SELECT id, mrp FROM master_products WHERE id=$1", b.master_product_id)
+            m = await c.fetchrow("SELECT id, mrp, image_url FROM master_products WHERE id=$1", b.master_product_id)
             if not m:
                 raise HTTPException(404, T("product_not_found"))
             if b.mrp and m["mrp"] == 0:  # MRP pehli baar bhara gaya to catalog me bhi save
                 await c.execute("UPDATE master_products SET mrp=$2 WHERE id=$1", m["id"], b.mrp)
+            if b.image_url and not m["image_url"]:  # photo nahi thi to ab sabke liye lag jaye
+                await c.execute("UPDATE master_products SET image_url=$2 WHERE id=$1 AND image_url IS NULL", m["id"], b.image_url)
             row = await c.fetchrow(
                 """INSERT INTO store_inventory (store_id, master_product_id, custom_price) VALUES ($1,$2,$3)
                    ON CONFLICT (store_id, master_product_id) DO UPDATE SET custom_price=EXCLUDED.custom_price, in_stock=TRUE
@@ -1134,10 +1512,10 @@ async def new_product(b: NewProductIn, s=Depends(owner_dep)):
         async with c.transaction():
             m = await c.fetchrow(
                 """INSERT INTO master_products (barcode, name, brand, unit, category, mrp, image_url)
-                   VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (barcode) DO NOTHING RETURNING *""",
+                   VALUES ($1,$2,$3,$4,$5,$6,$7)
+                   ON CONFLICT (barcode) DO UPDATE SET image_url=COALESCE(master_products.image_url, EXCLUDED.image_url)
+                   RETURNING *""",
                 b.barcode, b.name.strip(), b.brand, b.unit.strip(), b.category, b.mrp, b.image_url)
-            if not m:  # kisi ne abhi abhi wahi barcode daala -> wahi use karo
-                m = await c.fetchrow("SELECT * FROM master_products WHERE barcode=$1", b.barcode)
             inv = await c.fetchrow(
                 """INSERT INTO store_inventory (store_id, master_product_id, custom_price) VALUES ($1,$2,$3)
                    ON CONFLICT (store_id, master_product_id) DO UPDATE SET custom_price=EXCLUDED.custom_price, in_stock=TRUE
@@ -1148,16 +1526,14 @@ async def new_product(b: NewProductIn, s=Depends(owner_dep)):
 @app.get("/api/inventory/me")
 async def my_inventory(s=Depends(owner_dep), q: Optional[str] = None):
     args: list = [s["id"]]
-    extra = ""
-    if q and q.strip():
-        args.append(f"%{q.strip()}%")
-        extra = "AND COALESCE(i.custom_name, m.name) ILIKE $2"
+    cond, rank = smart_search(q, "COALESCE(i.custom_name, m.name)", "m.brand", args)
+    order = f"{rank}, i.in_stock DESC, name" if (q and q.strip()) else "i.in_stock DESC, name"
     async with pool().acquire() as c:
         rows = await c.fetch(
             f"""SELECT i.id AS inventory_id, COALESCE(i.custom_name, m.name) AS name, m.brand, m.unit, m.category,
                        m.mrp, i.custom_price AS price, i.in_stock, m.image_url, m.barcode
                 FROM store_inventory i JOIN master_products m ON m.id=i.master_product_id
-                WHERE i.store_id=$1 {extra} ORDER BY i.in_stock DESC, name LIMIT 500""", *args)
+                WHERE i.store_id=$1 AND {cond} ORDER BY {order} LIMIT 500""", *args)
     return [dict(r) for r in rows]
 
 
@@ -1197,16 +1573,16 @@ async def store_orders(tab: str = Query(pattern="^(new|active|completed)$"), s=D
         rows = await c.fetch(
             f"SELECT * FROM orders WHERE store_id=$1 AND order_status = ANY($2::text[]) ORDER BY created_at {order} LIMIT $3",
             s["id"], TABS[tab], limit)
-    return [dict(r) for r in rows]
+        return await enrich_orders(c, [dict(r) for r in rows])
 
 
 @app.get("/api/store/orders/{order_id}")
 async def store_order(order_id: int, s=Depends(owner_dep)):
     async with pool().acquire() as c:
         row = await c.fetchrow("SELECT * FROM orders WHERE id=$1 AND store_id=$2", order_id, s["id"])
-    if not row:
-        raise HTTPException(404, T("order_not_found"))
-    return dict(row)
+        if not row:
+            raise HTTPException(404, T("order_not_found"))
+        return (await enrich_orders(c, [dict(row)]))[0]
 
 
 def _notify_customer(bg: BackgroundTasks, row: dict, key: str, **kw):
@@ -1243,6 +1619,34 @@ async def deliver_order(order_id: int, b: DeliverIn, bg: BackgroundTasks, s=Depe
                            [b.collected_via, utr], store_id=s["id"])
     _notify_customer(bg, row, "order_delivered", total=row["total_amount"])
     return row
+
+
+# ------------------------------------------------------------------ support (customer / dukaandaar -> admin)
+@app.post("/api/support")
+async def support_send(b: SupportIn, bg: BackgroundTasks, uid: int = Depends(uid_dep)):
+    async with pool().acquire() as c:
+        u = await c.fetchrow("SELECT name, email FROM users WHERE id=$1", uid)
+        if not u:
+            raise HTTPException(404, T("user_not_found"))
+        n = await c.fetchval(
+            "SELECT COUNT(*) FROM support_messages WHERE user_id=$1 AND created_at > now() - interval '1 day'", uid)
+        if n >= 10:
+            raise HTTPException(429, T("support_limit"))
+        row = await c.fetchrow(
+            """INSERT INTO support_messages (user_id, category, order_code, message) VALUES ($1,$2,$3,$4)
+               RETURNING id, category, order_code, message, status, created_at""",
+            uid, b.category, b.order_code, b.message)
+    bg.add_task(notify_support, dict(row), u["name"] or (u["email"] or "User"), u["email"])
+    return dict(row)
+
+
+@app.get("/api/support/mine")
+async def support_mine(uid: int = Depends(uid_dep)):
+    async with pool().acquire() as c:
+        rows = await c.fetch(
+            """SELECT id, category, order_code, message, status, created_at FROM support_messages
+               WHERE user_id=$1 ORDER BY created_at DESC LIMIT 20""", uid)
+    return [dict(r) for r in rows]
 
 
 # ------------------------------------------------------------------ admin (app ke andar; JWT + ADMIN_EMAILS)
@@ -1318,6 +1722,7 @@ async def admin_approve(store_id: int, bg: BackgroundTasks, _=Depends(admin_dep)
     if not row:
         raise HTTPException(409, T("approve_failed"))
     bg.add_task(push, row["user_id"], "STORE_APPROVED", "store_approved", shop=row["shop_name"])
+    bg.add_task(notify_store_decision, row["user_id"], row["shop_name"], True)
     return {"ok": True}
 
 
@@ -1330,6 +1735,7 @@ async def admin_reject(store_id: int, b: AdminRejectIn, bg: BackgroundTasks, _=D
     if not row:
         raise HTTPException(404, T("store_not_found"))
     bg.add_task(push, row["user_id"], "STORE_REJECTED", "store_rejected", reason=b.reason)
+    bg.add_task(notify_store_decision, row["user_id"], row["shop_name"], False, b.reason)
     return {"ok": True}
 
 
@@ -1356,3 +1762,24 @@ async def admin_orders(limit: int = Query(default=200, ge=1, le=500), offset: in
                FROM orders o JOIN stores s ON s.id=o.store_id
                ORDER BY o.created_at DESC LIMIT $1 OFFSET $2""", limit, offset)
     return [dict(r) for r in rows]
+
+
+@app.get("/api/admin/support")
+async def admin_support(status: str = Query(default="OPEN", pattern="^(OPEN|DONE)$"),
+                        limit: int = Query(default=100, ge=1, le=300), _=Depends(admin_dep)):
+    async with pool().acquire() as c:
+        rows = await c.fetch(
+            """SELECT m.id, m.category, m.order_code, m.message, m.status, m.created_at,
+                      u.name AS user_name, u.email AS user_email, u.phone AS user_phone
+               FROM support_messages m JOIN users u ON u.id=m.user_id
+               WHERE m.status=$1 ORDER BY m.created_at DESC LIMIT $2""", status, limit)
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/admin/support/{msg_id}/done")
+async def admin_support_done(msg_id: int, _=Depends(admin_dep)):
+    async with pool().acquire() as c:
+        res = await c.execute("UPDATE support_messages SET status='DONE' WHERE id=$1", msg_id)
+    if res.endswith("0"):
+        raise HTTPException(404, T("support_not_found"))
+    return {"ok": True}

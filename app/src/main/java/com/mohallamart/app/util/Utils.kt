@@ -19,11 +19,7 @@ import kotlin.math.roundToInt
 fun Context.toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
 fun Context.errorDialog(msg: String, title: String = tr("Problem", "समस्या")) {
-    MaterialAlertDialogBuilder(this)
-        .setTitle(title)
-        .setMessage(msg)
-        .setPositiveButton(tr("OK", "ठीक है"), null)
-        .show()
+    MmDialog.show(this, "⚠️", title, msg, tr("OK", "ठीक है"), danger = true)
 }
 
 fun Context.dial(phone: String?) {

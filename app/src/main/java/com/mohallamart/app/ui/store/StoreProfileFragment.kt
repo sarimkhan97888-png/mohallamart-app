@@ -1,5 +1,6 @@
 package com.mohallamart.app.ui.store
 
+import com.mohallamart.app.ui.HelpRows
 import com.mohallamart.app.util.Notifs
 import androidx.core.app.NotificationManagerCompat
 import android.provider.Settings
@@ -46,6 +47,7 @@ class StoreProfileFragment : Fragment() {
     private fun fmt(d: Double) = if (d % 1.0 == 0.0) d.toInt().toString() else d.toString()
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        HelpRows.render(b.helpBox)
         val s = StoreSession.store ?: return
         b.tvStoreHead.text = "${s.shopName}  ✅"
         b.etPhone.setText(s.phone ?: "")

@@ -1,5 +1,6 @@
 package com.mohallamart.app.ui.store
 
+import com.mohallamart.app.util.renderOrderItems
 import com.mohallamart.app.util.Loading
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -17,6 +18,8 @@ import com.mohallamart.app.data.apiCall
 import com.mohallamart.app.databinding.ActivityStoreOrderDetailBinding
 import com.mohallamart.app.databinding.DialogPaymentQrBinding
 import com.mohallamart.app.ui.BaseActivity
+import com.mohallamart.app.R
+import com.mohallamart.app.util.MmDialog
 import com.mohallamart.app.util.QrUtil
 import com.mohallamart.app.util.dial
 import com.mohallamart.app.util.errorDialog
@@ -39,6 +42,7 @@ class StoreOrderDetailActivity : BaseActivity() {
     private lateinit var b: ActivityStoreOrderDetailBinding
     private var orderId = 0L
     private var order: Order? = null
+    private var payChoice = "CASH"   // CASH | UPI
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,9 +89,7 @@ class StoreOrderDetailActivity : BaseActivity() {
         b.tvCustomer.text = "👤 ${o.customerName ?: ""}  •  ${o.customerPhone ?: ""}"
         b.tvAddress.text = "📍 ${o.customerAddress ?: ""}"
         b.tvDistance.text = o.distanceKm?.let { tr("Distance: ${kmText(it)}", "दूरी: ${kmText(it)}") } ?: ""
-        b.tvItems.text = o.items?.joinToString("\n") {
-            "• ${it.name} (${it.unit ?: ""}) × ${it.qty} = ${rupee(it.lineTotal)}"
-        } ?: ""
+        b.itemsBox.renderOrderItems(o.items)
         b.tvBill.text = tr("Item total: ${rupee(o.subtotal)}\nDelivery: ${rupee(o.deliveryCharge)}\nTotal: ${rupee(o.totalAmount)}", "सामान का योग: ${rupee(o.subtotal)}\nडिलीवरी: ${rupee(o.deliveryCharge)}\nकुल: ${rupee(o.totalAmount)}")
         b.tvPay.text = when {
             o.orderStatus == "DELIVERED" ->
@@ -101,6 +103,7 @@ class StoreOrderDetailActivity : BaseActivity() {
         val p = b.btnPrimary
         val s = b.btnSecondary
         p.show(false); s.show(false)
+        b.payBox.show(false)
         when (o.orderStatus) {
             "PLACED" -> {
                 p.show(true); p.text = tr("✅  Accept Order", "✅  ऑर्डर स्वीकार करें")
@@ -115,9 +118,39 @@ class StoreOrderDetailActivity : BaseActivity() {
                 s.setOnClickListener { askReject() }
             }
             "OUT_FOR_DELIVERY" -> {
-                p.show(true); p.text = tr("💰  Deliver & collect payment", "💰  डिलीवर करें और भुगतान लें")
-                p.setOnClickListener { askPaymentMode(o) }
+                if (!payInit || payOrder != o.id) { payChoice = if (o.paymentPref == "UPI") "UPI" else "CASH"; payInit = true; payOrder = o.id }
+                b.payBox.show(true)
+                b.tvPayTitle.text = tr("How did the customer pay? (${rupee(o.totalAmount)})", "ग्राहक ने भुगतान कैसे किया? (${rupee(o.totalAmount)})")
+                b.tvCashLbl.text = tr("Cash", "कैश")
+                b.tvUpiLbl.text = tr("Online (UPI)", "ऑनलाइन (UPI)")
+                b.optCash.setOnClickListener { pickPay("CASH", o) }
+                b.optUpi.setOnClickListener { pickPay("UPI", o) }
+                applyPay(o, false)
+                p.show(true)
+                p.setOnClickListener { if (payChoice == "UPI") startQr(o) else confirmCash(o) }
             }
+        }
+    }
+
+    private var payInit = false
+    private var payOrder = 0L
+
+    private fun pickPay(choice: String, o: Order) {
+        if (payChoice == choice) return
+        payChoice = choice
+        applyPay(o, true)
+    }
+
+    /** Selected card highlight + button text badle. */
+    private fun applyPay(o: Order, animate: Boolean) {
+        val cash = payChoice == "CASH"
+        b.optCash.setBackgroundResource(if (cash) R.drawable.bg_tile_selected else R.drawable.bg_tile)
+        b.optUpi.setBackgroundResource(if (cash) R.drawable.bg_tile else R.drawable.bg_tile_selected)
+        b.btnPrimary.text = if (cash) tr("💵  Cash received — Deliver", "💵  कैश मिला — डिलीवर करें")
+                            else tr("📲  Show UPI QR & Deliver", "📲  UPI QR दिखाएँ और डिलीवर करें")
+        if (animate) (if (cash) b.icCash else b.icUpi).let {
+            it.scaleX = 0.7f; it.scaleY = 0.7f
+            it.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(android.view.animation.OvershootInterpolator(3f)).start()
         }
     }
 
@@ -132,23 +165,10 @@ class StoreOrderDetailActivity : BaseActivity() {
     }
 
     // ---------- payment ----------
-    private fun askPaymentMode(o: Order) {
-        MaterialAlertDialogBuilder(this)
-            .setTitle(tr("How was payment received? (${rupee(o.totalAmount)})", "भुगतान कैसे मिला? (${rupee(o.totalAmount)})"))
-            .setItems(arrayOf(tr("📲  Online (show UPI QR)", "📲  ऑनलाइन (UPI QR दिखाएँ)"), tr("💵  Cash received", "💵  कैश मिला"))) { _, which ->
-                if (which == 0) startQr(o) else confirmCash(o)
-            }
-            .setNegativeButton(tr("Back", "वापस"), null)
-            .show()
-    }
-
     private fun confirmCash(o: Order) {
-        MaterialAlertDialogBuilder(this)
-            .setTitle(tr("Confirm cash", "कैश की पुष्टि"))
-            .setMessage(tr("Confirm ${rupee(o.totalAmount)} cash received?", "क्या ${rupee(o.totalAmount)} कैश मिल गया?"))
-            .setPositiveButton(tr("Yes, cash received", "हाँ, कैश मिला")) { _, _ -> act { Net.api.deliverOrder(orderId, DeliverIn("CASH", null)) } }
-            .setNegativeButton(tr("No", "नहीं"), null)
-            .show()
+        MmDialog.show(this, "💵", tr("Confirm cash", "कैश की पुष्टि"),
+            tr("Confirm ${rupee(o.totalAmount)} cash received?", "क्या ${rupee(o.totalAmount)} कैश मिल गया?"),
+            tr("Yes, cash received", "हाँ, कैश मिला"), tr("No", "नहीं")) { act { Net.api.deliverOrder(orderId, DeliverIn("CASH", null)) } }
     }
 
     private fun startQr(o: Order) {

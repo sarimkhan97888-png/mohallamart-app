@@ -76,7 +76,7 @@ fun Throwable.httpCode(): Int = (this as? ApiException)?.code ?: -1
 
 private fun parseError(e: HttpException): String = try {
     val body = e.response()?.errorBody()?.string().orEmpty()
-    val detail = JsonParser().parse(body).asJsonObject.get("detail")
+    val detail = JsonParser.parseString(body).asJsonObject.get("detail")
     when {
         detail == null -> tr("Server error (${e.code()})", "सर्वर त्रुटि (${e.code()})")
         detail.isJsonPrimitive -> detail.asString

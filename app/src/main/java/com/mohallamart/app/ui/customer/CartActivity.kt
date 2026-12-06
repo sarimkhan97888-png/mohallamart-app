@@ -1,5 +1,6 @@
 package com.mohallamart.app.ui.customer
 
+import com.mohallamart.app.util.MmDialog
 import com.mohallamart.app.util.tr
 import android.content.Intent
 import android.os.Bundle
@@ -115,12 +116,9 @@ class CartActivity : BaseActivity() {
             !q.deliverable -> errorDialog(tr("This shop delivers only up to ${q.maxDeliveryKm} km. You are ${kmText(q.distanceKm)} away.", "यह दुकान केवल ${q.maxDeliveryKm} किमी तक डिलीवरी करती है। आप ${kmText(q.distanceKm)} दूर हैं।"))
             sub < q.minOrderAmount -> errorDialog(
                 tr("Minimum order is ${rupee(q.minOrderAmount)}.\nAdd items worth ${rupee(q.minOrderAmount - sub)} more.", "न्यूनतम ऑर्डर ${rupee(q.minOrderAmount)} का है।\n${rupee(q.minOrderAmount - sub)} का और सामान जोड़ें।"), tr("Minimum order", "न्यूनतम ऑर्डर"))
-            else -> MaterialAlertDialogBuilder(this)
-                .setTitle(tr("Place the order?", "ऑर्डर करें?"))
-                .setMessage(tr("${Cart.shopName}\nTotal: ${rupee(sub + q.deliveryCharge)} (including delivery)", "${Cart.shopName}\nकुल: ${rupee(sub + q.deliveryCharge)} (डिलीवरी सहित)"))
-                .setPositiveButton(tr("Yes, place order", "हाँ, ऑर्डर करें")) { _, _ -> place() }
-                .setNegativeButton(tr("Back", "वापस"), null)
-                .show()
+            else -> MmDialog.show(this, "🛒", tr("Place the order?", "ऑर्डर करें?"),
+                tr("${Cart.shopName}\nTotal: ${rupee(sub + q.deliveryCharge)} (including delivery)", "${Cart.shopName}\nकुल: ${rupee(sub + q.deliveryCharge)} (डिलीवरी सहित)"),
+                tr("Yes, place order", "हाँ, ऑर्डर करें"), tr("Back", "वापस")) { place() }
         }
     }
 

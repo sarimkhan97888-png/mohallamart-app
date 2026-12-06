@@ -11,7 +11,12 @@ import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.mohallamart.app.data.StoreInfo
+import com.mohallamart.app.util.MmDialog
+import kotlinx.coroutines.delay
 import com.mohallamart.app.R
 import com.mohallamart.app.data.Cart
 import com.mohallamart.app.data.Net
@@ -74,6 +79,7 @@ class MainActivity : BaseActivity() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         Push.sync(lifecycleScope)
+        watchApproval()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -105,6 +111,45 @@ class MainActivity : BaseActivity() {
                 b.nav.menu.findItem(R.id.nav_admin).isVisible = me.isAdmin
             }
         }
+    }
+
+    /**
+     * Dukaan ki request PENDING ho to har 10 sec status dekho (app khula ho tab).
+     * PENDING -> APPROVED/REJECTED hote hi popup + notification, push/email na bhi aaye to.
+     */
+    private fun watchApproval() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    val r = apiCall { Net.api.me() }
+                    var pending = false
+                    r.onSuccess { me ->
+                        val st = me.store?.status ?: ""
+                        pending = st == "PENDING"
+                        val prev = Net.prefs.lastStoreStatus
+                        Net.prefs.lastStoreStatus = st
+                        if (prev == "PENDING" && me.store != null && (st == "APPROVED" || st == "REJECTED")) announceDecision(me.store)
+                    }
+                    if (!pending) break
+                    delay(10_000)
+                }
+            }
+        }
+    }
+
+    private fun announceDecision(s: StoreInfo) {
+        val ok = s.status == "APPROVED"
+        val title = if (ok) tr("🎉 Your shop is approved!", "🎉 आपकी दुकान मंज़ूर हो गई!")
+                    else tr("Shop request rejected", "दुकान का अनुरोध अस्वीकार हुआ")
+        val body = if (ok) tr("'${s.shopName}' is live. Open your shop panel from Profile.", "'${s.shopName}' शुरू हो गई। प्रोफ़ाइल से अपना दुकान पैनल खोलें।")
+                   else tr("Reason: ${s.rejectReason ?: "-"}", "कारण: ${s.rejectReason ?: "-"}")
+        Notifs.show(this, 4_000_000, title, body, Notifs.CH_UPDATES,
+            Intent(this, MainActivity::class.java).putExtra(EXTRA_TAB, "profile").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        MmDialog.show(this, if (ok) "🎉" else "😕", title, body, tr("OK", "ठीक है"), danger = !ok)
+        if (ok) OrderWatcherService.sync(this, s.isOpen)
+        // Profile tab khula ho to naya status dikhao
+        if (supportFragmentManager.findFragmentById(R.id.container) is ProfileFragment)
+            supportFragmentManager.beginTransaction().replace(R.id.container, ProfileFragment()).commitAllowingStateLoss()
     }
 
     private fun updateCartBar() {

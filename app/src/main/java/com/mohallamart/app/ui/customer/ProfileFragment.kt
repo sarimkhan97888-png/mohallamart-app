@@ -17,7 +17,9 @@ import com.mohallamart.app.data.apiCall
 import com.mohallamart.app.data.userMessage
 import com.mohallamart.app.databinding.FragmentProfileBinding
 import com.mohallamart.app.fcm.OrderWatcherService
+import com.mohallamart.app.ui.HelpRows
 import com.mohallamart.app.ui.LoginActivity
+import com.mohallamart.app.util.MmDialog
 import com.mohallamart.app.ui.store.StoreApplyActivity
 import com.mohallamart.app.ui.store.StorePanelActivity
 import com.mohallamart.app.util.Lang
@@ -42,6 +44,7 @@ class ProfileFragment : Fragment() {
         b.tvLangValue.text = if (Lang.isHi) "हिन्दी" else "English"
         b.tvStoreTitle.text = "🏪  " + tr("Shopkeeper", "दुकानदार")
         b.tvRowLogout.text = tr("Logout", "लॉग आउट")
+        HelpRows.render(b.helpBox)
         b.btnEditAddress.setOnClickListener {
             startActivity(Intent(requireContext(), ProfileSetupActivity::class.java)
                 .putExtra(ProfileSetupActivity.EXTRA_EDIT, true))
@@ -61,11 +64,9 @@ class ProfileFragment : Fragment() {
                 .show()
         }
         b.btnLogout.setOnClickListener {
-            MaterialAlertDialogBuilder(requireContext())
-                .setMessage(tr("Log out?", "लॉग आउट करें?"))
-                .setPositiveButton(tr("Logout", "लॉग आउट")) { _, _ -> logout() }
-                .setNegativeButton(tr("No", "नहीं"), null)
-                .show()
+            MmDialog.show(requireContext(), "👋", tr("Log out?", "लॉग आउट करें?"),
+                tr("You will need to sign in again.", "आपको दोबारा साइन इन करना होगा।"),
+                tr("Logout", "लॉग आउट"), tr("No", "नहीं"), danger = true) { logout() }
         }
     }
 

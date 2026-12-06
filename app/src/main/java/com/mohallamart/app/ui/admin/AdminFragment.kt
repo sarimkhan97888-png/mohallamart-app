@@ -18,7 +18,10 @@ import com.mohallamart.app.data.AdminStats
 import com.mohallamart.app.data.AdminStoreRow
 import com.mohallamart.app.data.AdminUserRow
 import com.mohallamart.app.data.Net
+import com.mohallamart.app.data.SupportRow
 import com.mohallamart.app.data.apiCall
+import com.mohallamart.app.databinding.ItemAdminSupportBinding
+import com.mohallamart.app.util.dial
 import com.mohallamart.app.databinding.FragmentAdminBinding
 import com.mohallamart.app.databinding.ItemAdminOrderBinding
 import com.mohallamart.app.databinding.ItemAdminStoreBinding
@@ -40,10 +43,11 @@ class AdminFragment : Fragment() {
     private var _b: FragmentAdminBinding? = null
     private val b get() = _b!!
 
-    private val keys = listOf("dash", "pending", "approved", "rejected", "users", "orders")
+    private val keys = listOf("dash", "pending", "approved", "rejected", "users", "orders", "support")
 
     private val storeAdapter = SimpleAdapter<AdminStoreRow, ItemAdminStoreBinding>(ItemAdminStoreBinding::inflate) { v, s, _ -> bindStore(v, s) }
     private val userAdapter = SimpleAdapter<AdminUserRow, ItemAdminUserBinding>(ItemAdminUserBinding::inflate) { v, u, _ -> bindUser(v, u) }
+    private val supportAdapter = SimpleAdapter<SupportRow, ItemAdminSupportBinding>(ItemAdminSupportBinding::inflate) { v, m, _ -> bindSupport(v, m) }
     private val orderAdapter = SimpleAdapter<AdminOrderRow, ItemAdminOrderBinding>(ItemAdminOrderBinding::inflate) { v, o, _ -> bindOrder(v, o) }
 
     override fun onCreateView(i: LayoutInflater, c: ViewGroup?, s: Bundle?): View {
@@ -55,7 +59,7 @@ class AdminFragment : Fragment() {
         b.tvHeader.text = tr("Admin panel", "एडमिन पैनल")
         listOf(
             tr("📊 Dashboard", "📊 डैशबोर्ड"), tr("🆕 Requests", "🆕 अनुरोध"), tr("🏪 Shops", "🏪 दुकानें"),
-            tr("❌ Rejected", "❌ अस्वीकृत"), tr("👥 Users", "👥 उपयोगकर्ता"), tr("🧾 Orders", "🧾 ऑर्डर")
+            tr("❌ Rejected", "❌ अस्वीकृत"), tr("👥 Users", "👥 उपयोगकर्ता"), tr("🧾 Orders", "🧾 ऑर्डर"), tr("💬 Support", "💬 सहायता")
         ).forEach { b.tabs.addTab(b.tabs.newTab().setText(it)) }
         b.rv.layoutManager = LinearLayoutManager(requireContext())
         // pull-to-refresh tabhi jab list/scroll sabse upar ho
@@ -87,6 +91,7 @@ class AdminFragment : Fragment() {
             "pending", "approved", "rejected" -> b.rv.adapter = storeAdapter
             "users" -> b.rv.adapter = userAdapter
             "orders" -> b.rv.adapter = orderAdapter
+            "support" -> b.rv.adapter = supportAdapter
         }
         load()
     }
@@ -104,6 +109,8 @@ class AdminFragment : Fragment() {
                         .onFailure { if (_b != null) fail(it) }
                 }
                 "users" -> apiCall { Net.api.adminUsers() }.onSuccess { userAdapter.items = it; empty(it.isEmpty(), tr("No users yet.", "अभी कोई उपयोगकर्ता नहीं।")) }
+                    .onFailure { if (_b != null) fail(it) }
+                "support" -> apiCall { Net.api.adminSupport("OPEN") }.onSuccess { supportAdapter.items = it; empty(it.isEmpty(), tr("No open messages 🎉", "कोई खुला संदेश नहीं 🎉")) }
                     .onFailure { if (_b != null) fail(it) }
                 "orders" -> apiCall { Net.api.adminOrders() }.onSuccess { orderAdapter.items = it; empty(it.isEmpty(), tr("No orders yet.", "अभी कोई ऑर्डर नहीं।")) }
                     .onFailure { if (_b != null) fail(it) }
@@ -206,6 +213,26 @@ class AdminFragment : Fragment() {
         v.tvInfo.text = "🏪 ${o.shopName ?: ""} • 👤 ${o.customerName ?: ""}"
         val pay = when (o.paymentMethod) { "UPI" -> " • UPI"; "CASH" -> " • " + tr("Cash", "कैश"); else -> "" }
         v.tvTotal.text = "${rupee(o.totalAmount)}$pay • ${o.createdAt.prettyTime()}"
+    }
+
+    private fun bindSupport(v: ItemAdminSupportBinding, m: SupportRow) {
+        val icon = when (m.category) { "PAYMENT" -> "💳"; "ORDER" -> "🛍️"; else -> "💬" }
+        v.tvWho.text = m.userName ?: tr("(no name)", "(नाम नहीं)")
+        v.tvTopic.text = "$icon ${m.category}"
+        v.tvContact.text = listOfNotNull(m.userEmail, m.userPhone?.let { "📞 $it" }, m.orderCode?.let { "#$it" }, m.createdAt.prettyTime()).joinToString(" • ")
+        v.tvMsg.text = m.message
+        v.btnCall.text = tr("📞 Call", "📞 कॉल")
+        v.btnCall.show(!m.userPhone.isNullOrBlank())
+        v.btnCall.setOnClickListener { requireContext().dial(m.userPhone) }
+        v.btnDone.text = tr("✅ Mark done", "✅ हल हुआ")
+        v.btnDone.setOnClickListener {
+            v.btnDone.isEnabled = false
+            viewLifecycleOwner.lifecycleScope.launch {
+                apiCall { Net.api.adminSupportDone(m.id) }
+                    .onSuccess { if (_b != null) { supportAdapter.items = supportAdapter.items.filter { x -> x.id != m.id }; empty(supportAdapter.items.isEmpty(), tr("No open messages 🎉", "कोई खुला संदेश नहीं 🎉")) } }
+                    .onFailure { v.btnDone.isEnabled = true; if (_b != null) fail(it) }
+            }
+        }
     }
 
     override fun onDestroyView() {

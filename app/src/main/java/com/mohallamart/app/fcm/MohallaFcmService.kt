@@ -15,7 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-/** Server data-only push: type = NEW_ORDER | ORDER_CANCELLED | ORDER_UPDATE | STORE_APPROVED | STORE_REJECTED */
+/** Server data-only push: type = NEW_ORDER | ADMIN_SUPPORT | ORDER_CANCELLED | ORDER_UPDATE | STORE_APPROVED | STORE_REJECTED */
 class MohallaFcmService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
@@ -49,7 +49,7 @@ class MohallaFcmService : FirebaseMessagingService() {
                     .putExtra(OrderTrackingActivity.EXTRA_ID, orderId).addFlags(flags)
                 Notifs.show(this, 3_000_000 + orderId.toInt(), title, body, Notifs.CH_UPDATES, i)
             }
-            "ADMIN_NEW_STORE" -> {
+            "ADMIN_NEW_STORE", "ADMIN_SUPPORT" -> {
                 val i = Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, "admin").addFlags(flags)
                 Notifs.show(this, 5_000_000 + (System.currentTimeMillis() % 100000).toInt(), title, body, Notifs.CH_ORDERS, i)
             }

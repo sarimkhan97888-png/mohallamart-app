@@ -1,5 +1,6 @@
 package com.mohallamart.app.ui.customer
 
+import com.mohallamart.app.util.renderThumbs
 import com.mohallamart.app.util.skeletonRow
 import com.mohallamart.app.util.emptyState
 import com.mohallamart.app.util.brand
@@ -61,6 +62,7 @@ class OrdersFragment : Fragment() {
         v.tvStatus.text = statusText(o.orderStatus)
         v.tvStatus.setBackgroundResource(statusBg(o.orderStatus))
         v.tvShop.text = "${o.shopName ?: ""} • ${o.createdAt.prettyTime()}"
+        v.thumbs.renderThumbs(o.items)
         v.tvItems.text = o.items?.joinToString(", ") { "${it.name} x${it.qty}" } ?: ""
         v.tvTotal.text = tr("Total ${rupee(o.totalAmount)}", "कुल ${rupee(o.totalAmount)}")
         v.root.setOnClickListener {

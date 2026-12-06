@@ -153,6 +153,7 @@ data class OrderIn(
 data class OrderItem(
     @SerializedName("inventory_id") val inventoryId: Long,
     val name: String,
+    val brand: String? = null,
     val unit: String?,
     val price: Int,
     val qty: Int,
@@ -241,7 +242,36 @@ data class BarcodeResponse(
 data class AddFromMasterIn(
     @SerializedName("master_product_id") val masterProductId: Long,
     @SerializedName("custom_price") val customPrice: Int,
-    val mrp: Int?
+    val mrp: Int?,
+    @SerializedName("image_url") val imageUrl: String? = null
+)
+
+// ===== support =====
+data class SupportIn(
+    val category: String,                                   // ORDER | PAYMENT | OTHER
+    @SerializedName("order_code") val orderCode: String?,
+    val message: String
+)
+
+data class SupportMsg(
+    val id: Long,
+    val category: String,
+    @SerializedName("order_code") val orderCode: String?,
+    val message: String,
+    val status: String,                                     // OPEN | DONE
+    @SerializedName("created_at") val createdAt: String?
+)
+
+data class SupportRow(
+    val id: Long,
+    val category: String,
+    @SerializedName("order_code") val orderCode: String?,
+    val message: String,
+    val status: String,
+    @SerializedName("created_at") val createdAt: String?,
+    @SerializedName("user_name") val userName: String?,
+    @SerializedName("user_email") val userEmail: String?,
+    @SerializedName("user_phone") val userPhone: String?
 )
 
 data class NewProductIn(

@@ -1,5 +1,7 @@
 package com.mohallamart.app.ui.customer
 
+import com.mohallamart.app.util.MmDialog
+import com.mohallamart.app.util.renderOrderItems
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.graphics.Typeface
@@ -55,12 +57,9 @@ class OrderTrackingActivity : BaseActivity() {
         b.btnCancel.text = tr("Cancel Order", "ऑर्डर रद्द करें")
         b.btnCall.setOnClickListener { dial(order?.storePhone) }
         b.btnCancel.setOnClickListener {
-            MaterialAlertDialogBuilder(this)
-                .setTitle(tr("Cancel the order?", "ऑर्डर रद्द करें?"))
-                .setMessage(tr("This order will be cancelled.", "यह ऑर्डर रद्द हो जाएगा।"))
-                .setPositiveButton(tr("Yes, cancel", "हाँ, रद्द करें")) { _, _ -> cancel() }
-                .setNegativeButton(tr("No", "नहीं"), null)
-                .show()
+            MmDialog.show(this, "❌", tr("Cancel the order?", "ऑर्डर रद्द करें?"),
+                tr("This order will be cancelled.", "यह ऑर्डर रद्द हो जाएगा।"),
+                tr("Yes, cancel", "हाँ, रद्द करें"), tr("No", "नहीं"), danger = true) { cancel() }
         }
         b.tvCode.setOnClickListener { finish() }
         lifecycleScope.launch {
@@ -125,7 +124,7 @@ class OrderTrackingActivity : BaseActivity() {
         b.tvBanner.show(cancelled)
         if (cancelled) b.tvBanner.text = tr("❌ Order cancelled", "❌ ऑर्डर रद्द हुआ") + (o.cancelReason?.let { ": ${reasonText(it)}" } ?: "")
 
-        b.tvItems.text = o.items?.joinToString("\n") { "${it.name} (${it.unit ?: ""}) x${it.qty} = ${rupee(it.lineTotal)}" } ?: ""
+        b.itemsBox.renderOrderItems(o.items)
         b.tvBill.text = tr("Item total ${rupee(o.subtotal)}\nDelivery ${rupee(o.deliveryCharge)}\nGrand Total ${rupee(o.totalAmount)}",
             "सामान का योग ${rupee(o.subtotal)}\nडिलीवरी ${rupee(o.deliveryCharge)}\nकुल योग ${rupee(o.totalAmount)}")
         b.tvPay.text = when {

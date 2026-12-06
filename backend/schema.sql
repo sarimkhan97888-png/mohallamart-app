@@ -112,3 +112,19 @@ CREATE TABLE IF NOT EXISTS orders (
 );
 CREATE INDEX IF NOT EXISTS idx_orders_store ON orders (store_id, order_status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_user  ON orders (user_id, created_at DESC);
+
+-- Support messages (customer / dukaandaar -> admin). Server start par ye apne aap bhi ban jata hai.
+CREATE TABLE IF NOT EXISTS support_messages (
+    id          BIGSERIAL PRIMARY KEY,
+    user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    category    VARCHAR(10) NOT NULL CHECK (category IN ('ORDER','PAYMENT','OTHER')),
+    order_code  VARCHAR(20),
+    message     VARCHAR(1000) NOT NULL,
+    status      VARCHAR(10) NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','DONE')),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_support_user ON support_messages (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_support_status ON support_messages (status, created_at DESC);
+
+-- (optional) galat spelling wali search ke liye; na ho to bhi search chalti hai
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
