@@ -12,6 +12,7 @@ Start: uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-
 """
 import asyncio
 import contextvars
+import datetime
 import json
 import math
 import os
@@ -20,6 +21,7 @@ import secrets
 import smtplib
 import ssl
 import time
+import uuid
 from collections import deque
 from email.message import EmailMessage
 from contextlib import asynccontextmanager
@@ -28,10 +30,13 @@ from typing import List, Optional
 
 import asyncpg
 import httpx
+import providers
+import storage
 import jwt
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from starlette.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from google.auth.transport import requests as g_requests
 from google.oauth2 import id_token as g_id_token
@@ -92,6 +97,34 @@ M = {
  "no_store_request": ("You haven't sent a shop request yet.", "आपने अभी दुकान का अनुरोध नहीं भेजा है।"),
  "store_not_approved": ("Your shop is not approved yet.", "आपकी दुकान अभी मंज़ूर नहीं हुई है।"),
  "not_admin": ("Admin access only", "केवल एडमिन के लिए"),
+ "user_blocked": ("Your account has been blocked. Please contact support.", "आपका अकाउंट ब्लॉक कर दिया गया है। कृपया सपोर्ट से संपर्क करें।"),
+ "store_suspended": ("This shop is suspended by admin.", "यह दुकान एडमिन द्वारा निलंबित है।"),
+ "cant_block_admin": ("An admin account can't be blocked.", "एडमिन अकाउंट ब्लॉक नहीं किया जा सकता।"),
+ "user_not_found": ("User not found", "उपयोगकर्ता नहीं मिला"),
+ "review_not_delivered": ("You can review only after the order is delivered.", "रिव्यू ऑर्डर डिलीवर होने के बाद ही दे सकते हैं।"),
+ "review_exists": ("You have already reviewed this order.", "आप इस ऑर्डर का रिव्यू पहले ही दे चुके हैं।"),
+ "stock_short": ("Not enough stock: {items}", "स्टॉक कम है: {items}"),
+ "no_khata": ("You don't have a khata with this shop.", "इस दुकान में आपका खाता (खाता-बुक) नहीं है।"),
+ "store_no_khata": ("This customer isn't in your khata book. Add them from Khata Book first.", "यह ग्राहक आपकी खाता-बुक में नहीं है। पहले खाता-बुक में जोड़ें।"),
+ "khata_user_none": ("No MohallaMart user with this number. Ask them to install the app and sign up first.", "इस नंबर का कोई यूज़र नहीं मिला। उनसे पहले ऐप में साइन-अप करने को कहें।"),
+ "khata_self": ("You can't add yourself.", "आप खुद को नहीं जोड़ सकते।"),
+ "khata_over": ("Payment is more than the balance (₹{bal}).", "भुगतान बकाया (₹{bal}) से ज़्यादा है।"),
+ "khata_not_zero": ("Settle the balance (₹{bal}) before removing this khata.", "खाता हटाने से पहले बकाया (₹{bal}) चुकाएँ।"),
+ "khata_not_found": ("Khata not found", "खाता नहीं मिला"),
+ "khata_added_t": ("📒 New khata", "📒 नया खाता"),
+ "khata_added_b": ("{shop} added you to their khata book.", "{shop} ने आपको अपनी खाता-बुक में जोड़ा।"),
+ "khata_entry_t": ("📒 Khata updated", "📒 खाता अपडेट"),
+ "khata_entry_b": ("{shop}: {what} ₹{amount}. Balance ₹{bal}.", "{shop}: {what} ₹{amount}। बकाया ₹{bal}।"),
+ "bad_hours": ("Opening time must be before closing time (HH:MM).", "खुलने का समय बंद होने के समय से पहले होना चाहिए (HH:MM)।"),
+ "auto_close_t": ("🕘 Shop closed", "🕘 दुकान बंद हुई"),
+ "auto_close_b": ("Your shop was closed automatically at closing time.", "बंद होने के समय पर आपकी दुकान अपने-आप बंद हो गई।"),
+ "auto_open_t": ("🟢 Shop opened", "🟢 दुकान खुली"),
+ "auto_open_b": ("Your shop was opened automatically at opening time.", "खुलने के समय पर आपकी दुकान अपने-आप खुल गई।"),
+ "bad_bulk": ("Bulk price must be less than quantity × price.", "बल्क कीमत, मात्रा × कीमत से कम होनी चाहिए।"),
+ "new_review_t": ("⭐ New review", "⭐ नया रिव्यू"),
+ "new_review_b": ("{code}: {stars}/5", "{code}: {stars}/5"),
+ "low_stock_t": ("📉 Low stock", "📉 स्टॉक कम है"),
+ "low_stock_b": ("{items}", "{items}"),
  "bad_phone": ("Enter a valid 10-digit mobile number", "सही 10 अंकों का मोबाइल नंबर डालें"),
  "bad_upi": ("Invalid UPI ID (example: name@upi)", "UPI आईडी गलत है (उदाहरण: name@upi)"),
  "bad_utr": ("UTR must be exactly 12 digits", "UTR ठीक 12 अंकों का होना चाहिए"),
@@ -104,6 +137,7 @@ M = {
  "photo_type": ("Only JPEG/PNG photos are allowed", "केवल JPEG/PNG फ़ोटो मान्य हैं"),
  "photo_limit": ("Photo upload limit reached", "फ़ोटो अपलोड की सीमा पूरी हो गई"),
  "photo_missing": ("Photo not found", "फ़ोटो नहीं मिली"),
+ "storage_unavailable": ("Photo storage is not available right now. Please try again later.", "फ़ोटो स्टोरेज अभी उपलब्ध नहीं है। कृपया बाद में कोशिश करें।"),
  "request_exists": ("You already have a request ({status})", "आपका अनुरोध पहले से मौजूद है ({status})"),
  "nothing_changed": ("Nothing to update", "कुछ बदला नहीं गया"),
  "need_payment": ("Keep at least one payment option on (Cash or UPI QR)", "कम से कम एक भुगतान विकल्प चालू रखें (कैश या UPI QR)"),
@@ -193,8 +227,70 @@ USER_COLS = "id, name, email, phone, photo_url, area_name, landmark, full_addres
 STORE_PUBLIC = (
     "id, shop_name, shop_photo_url, phone, address, famous_place, area_name, latitude, longitude, "
     "delivery_base_charge, delivery_step_km, delivery_step_charge, max_delivery_km, min_order_amount, "
-    "cod_enabled, online_qr_enabled, is_open, status"
+    "cod_enabled, online_qr_enabled, is_open, status, "
+    "to_char(opens_at, 'HH24:MI') AS opens_at, to_char(closes_at, 'HH24:MI') AS closes_at, prep_minutes, "
+    "(SELECT ROUND(AVG(rv.rating)::numeric, 1)::float8 FROM reviews rv WHERE rv.store_id = stores.id) AS rating_avg, "
+    "(SELECT COUNT(*)::int FROM reviews rv WHERE rv.store_id = stores.id) AS rating_count"
 )
+LOW_STOCK_AT = 5
+BLOCKED: set = set()   # blocked user ids (memory me, taaki har request par DB query na lage)
+
+FEATURES_DDL = """
+CREATE TABLE IF NOT EXISTS reviews (
+    id         BIGSERIAL PRIMARY KEY,
+    order_id   BIGINT NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+    store_id   BIGINT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    rating     SMALLINT NOT NULL CHECK (rating BETWEEN 1 AND 5),
+    comment    VARCHAR(300),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_reviews_store ON reviews (store_id, created_at DESC);
+ALTER TABLE store_inventory ADD COLUMN IF NOT EXISTS stock_qty INTEGER CHECK (stock_qty IS NULL OR stock_qty >= 0);
+ALTER TABLE users  ADD COLUMN IF NOT EXISTS blocked BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users  ADD COLUMN IF NOT EXISTS blocked_reason VARCHAR(200);
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS suspended_reason VARCHAR(200);
+
+-- v2.5
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS note VARCHAR(200);
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_pref_check;
+ALTER TABLE orders ADD CONSTRAINT orders_payment_pref_check CHECK (payment_pref IS NULL OR payment_pref IN ('COD','UPI','KHATA'));
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_method_check;
+ALTER TABLE orders ADD CONSTRAINT orders_payment_method_check CHECK (payment_method IS NULL OR payment_method IN ('CASH','UPI','KHATA'));
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS opens_at TIME;
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS closes_at TIME;
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS prep_minutes INTEGER NOT NULL DEFAULT 15;
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS auto_closed_on DATE;
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS auto_opened_on DATE;
+ALTER TABLE store_inventory ADD COLUMN IF NOT EXISTS bulk_qty INTEGER CHECK (bulk_qty IS NULL OR bulk_qty >= 2);
+ALTER TABLE store_inventory ADD COLUMN IF NOT EXISTS bulk_price INTEGER CHECK (bulk_price IS NULL OR bulk_price >= 0);
+CREATE TABLE IF NOT EXISTS favorite_stores (
+    user_id  BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    store_id BIGINT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, store_id)
+);
+CREATE TABLE IF NOT EXISTS khata_accounts (
+    id         BIGSERIAL PRIMARY KEY,
+    store_id   BIGINT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (store_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS khata_entries (
+    id         BIGSERIAL PRIMARY KEY,
+    account_id BIGINT NOT NULL REFERENCES khata_accounts(id) ON DELETE CASCADE,
+    kind       VARCHAR(8) NOT NULL CHECK (kind IN ('CREDIT','PAYMENT')),
+    amount     INTEGER NOT NULL CHECK (amount > 0),
+    order_id   BIGINT REFERENCES orders(id) ON DELETE SET NULL,
+    note       VARCHAR(120),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_khata_order ON khata_entries (order_id) WHERE order_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_khata_entries_acc ON khata_entries (account_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS app_state (key VARCHAR(40) PRIMARY KEY, value VARCHAR(200));
+"""
 
 
 # ------------------------------------------------------------------ app / db
@@ -208,7 +304,7 @@ SUPPORT_DDL = """
 CREATE TABLE IF NOT EXISTS support_messages (
     id          BIGSERIAL PRIMARY KEY,
     user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    category    VARCHAR(10) NOT NULL CHECK (category IN ('ORDER','PAYMENT','OTHER')),
+    category    VARCHAR(10) NOT NULL,
     order_code  VARCHAR(20),
     message     VARCHAR(1000) NOT NULL,
     status      VARCHAR(10) NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','DONE')),
@@ -216,17 +312,111 @@ CREATE TABLE IF NOT EXISTS support_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_support_user ON support_messages (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_support_status ON support_messages (status, created_at DESC);
+ALTER TABLE support_messages DROP CONSTRAINT IF EXISTS support_messages_category_check;
+ALTER TABLE support_messages ADD CONSTRAINT support_messages_category_check
+    CHECK (category IN ('ORDER','PAYMENT','DELIVERY','PRODUCT','ACCOUNT','SHOP','OTHER'));
+CREATE TABLE IF NOT EXISTS admins (
+    email      TEXT PRIMARY KEY,
+    added_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 """
+
+
+IMAGES_DDL = """
+CREATE TABLE IF NOT EXISTS images (
+    id        BIGSERIAL PRIMARY KEY,
+    user_id   BIGINT NOT NULL,
+    file_key  VARCHAR(255) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_images_user ON images (user_id);
+"""
+IMG_LEGACY = False     # True = images table me abhi purane data/mime columns hain (migration chal rahi)
+_BG_TASKS: set = set()
+
+
+async def migrate_images(p: asyncpg.Pool):
+    """images: (id, user_id, file_key). Purani BYTEA wali table ho to photos B2 par shift karke columns hata deta hai."""
+    global IMG_LEGACY
+    async with p.acquire() as c:
+        await c.execute(IMAGES_DDL)
+        cols = {r["column_name"] for r in await c.fetch(
+            "SELECT column_name FROM information_schema.columns WHERE table_name='images' AND table_schema=current_schema()")}
+        if "data" not in cols:
+            return
+        await c.execute("ALTER TABLE images ADD COLUMN IF NOT EXISTS file_key VARCHAR(255)")
+        await c.execute("ALTER TABLE images ALTER COLUMN data DROP NOT NULL")
+        if "mime" in cols:
+            await c.execute("ALTER TABLE images ALTER COLUMN mime DROP NOT NULL")
+        IMG_LEGACY = True
+    t = asyncio.create_task(_move_images_to_b2(p))
+    _BG_TASKS.add(t)                       # reference rakho warna task beech me garbage-collect ho sakta hai
+    t.add_done_callback(_BG_TASKS.discard)
+
+
+async def _move_images_to_b2(p: asyncpg.Pool):
+    global IMG_LEGACY
+    if not storage.is_ready():
+        print("WARNING: B2_* keys nahi mili - purani photos database me hi rahengi (B2 keys daal ke redeploy karo)")
+        return
+    try:
+        while True:
+            async with p.acquire() as c:
+                rows = await c.fetch("SELECT id, mime, data FROM images WHERE file_key IS NULL AND data IS NOT NULL ORDER BY id LIMIT 20")
+            if not rows:
+                break
+            for r in rows:
+                mime = r["mime"] or "image/jpeg"
+                fk = f"{uuid.uuid4().hex}.{'png' if mime == 'image/png' else 'jpg'}"
+                await run_in_threadpool(storage.upload_bytes, fk, bytes(r["data"]), mime)
+                async with p.acquire() as c:
+                    await c.execute("UPDATE images SET file_key=$2 WHERE id=$1 AND file_key IS NULL", r["id"], fk)
+        async with p.acquire() as c:   # drop se pehle pakka karo ki har photo B2 me sach me hai
+            keys = [r["file_key"] for r in await c.fetch("SELECT file_key FROM images WHERE file_key IS NOT NULL")]
+        for fk in keys:
+            if not await run_in_threadpool(storage.object_exists, fk):
+                print("WARNING: B2 me photo nahi mili, columns nahi hataye:", fk)
+                return
+        async with p.acquire() as c:
+            async with c.transaction():
+                await c.execute("DELETE FROM images WHERE file_key IS NULL AND data IS NULL")
+                await c.execute("DELETE FROM images WHERE file_key IS NULL")
+                await c.execute("ALTER TABLE images DROP CONSTRAINT IF EXISTS images_user_id_fkey")
+                await c.execute("UPDATE images SET user_id=0 WHERE user_id IS NULL")
+                await c.execute("ALTER TABLE images ALTER COLUMN user_id SET NOT NULL")
+                await c.execute("ALTER TABLE images ALTER COLUMN file_key SET NOT NULL")
+                await c.execute("ALTER TABLE images DROP COLUMN IF EXISTS data, DROP COLUMN IF EXISTS mime, DROP COLUMN IF EXISTS created_at")
+        IMG_LEGACY = False
+        print("INFO: saari photos B2 me shift ho gayi, images table ab (id, user_id, file_key)")
+    except Exception as e:  # noqa
+        print("WARNING: photo migration adhoori (agle restart par phir chalegi):", repr(e))
 
 
 async def ensure_schema(p: asyncpg.Pool):
     """Naye tables apne aap bana deta hai, taaki Neon me schema.sql dobara na chalana pade."""
     global HAS_TRGM
     try:
+        await migrate_images(p)
+    except Exception as e:  # noqa
+        print("WARNING: images migration:", repr(e))
+    try:
         async with p.acquire() as c:
             await c.execute(SUPPORT_DDL)
     except Exception as e:  # noqa
         print("WARNING: support table nahi ban saki:", repr(e))
+    try:
+        async with p.acquire() as c:
+            await c.execute(FEATURES_DDL)
+            BLOCKED.clear()
+            BLOCKED.update(r["id"] for r in await c.fetch("SELECT id FROM users WHERE blocked"))
+    except Exception as e:  # noqa
+        print("WARNING: features schema (reviews/stock/block):", repr(e))
+    try:   # admins database me save: built-in + env wale seed hote hain, baaki database se aate hain
+        async with p.acquire() as c:
+            for em in list(ADMIN_EMAILS):
+                await c.execute("INSERT INTO admins (email) VALUES ($1) ON CONFLICT DO NOTHING", em)
+            ADMIN_EMAILS.update(r["email"].lower() for r in await c.fetch("SELECT email FROM admins"))
+    except Exception as e:  # noqa
+        print("WARNING: admins table:", repr(e))
     try:
         async with p.acquire() as c:
             await c.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
@@ -243,7 +433,9 @@ async def lifespan(app: FastAPI):
         DATABASE_URL, min_size=1, max_size=5, statement_cache_size=0, init=_init_conn
     )
     await ensure_schema(app.state.pool)
+    bg_task = asyncio.create_task(_background_loop())
     yield
+    bg_task.cancel()
     await app.state.pool.close()
 
 
@@ -263,7 +455,7 @@ SEC_HEADERS = [
     (b"referrer-policy", b"no-referrer"),
     (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
 ]
-RATE_RULES = [("/api/auth/", 20, 60), ("/api/upload", 20, 60), ("/api/support", 20, 60), ("/api/admin/", 120, 60)]
+RATE_RULES = [("/api/auth/", 20, 60), ("/api/upload", 20, 60), ("/api/support", 20, 60), ("/api/admin/", 120, 60), ("/img/", 900, 60)]
 RATE_DEFAULT = (300, 60)
 _hits: dict = {}
 
@@ -388,9 +580,12 @@ async def uid_dep(cred: HTTPAuthorizationCredentials = Depends(bearer)) -> int:
     if not cred:
         raise HTTPException(401, T("login_required"))
     try:
-        return int(jwt.decode(cred.credentials, JWT_SECRET, algorithms=["HS256"], issuer="mohallamart", options={"require": ["exp", "iss"]})["uid"])
+        uid = int(jwt.decode(cred.credentials, JWT_SECRET, algorithms=["HS256"], issuer="mohallamart", options={"require": ["exp", "iss"]})["uid"])
     except Exception:
         raise HTTPException(401, T("session_expired"))
+    if uid in BLOCKED:
+        raise HTTPException(403, T("user_blocked"))
+    return uid
 
 
 async def store_any_dep(uid: int = Depends(uid_dep)):
@@ -404,6 +599,8 @@ async def store_any_dep(uid: int = Depends(uid_dep)):
 async def owner_dep(s=Depends(store_any_dep)):
     if s["status"] != "APPROVED":
         raise HTTPException(403, T("store_not_approved"))
+    if s["suspended"]:
+        raise HTTPException(403, T("store_suspended"))
     return s
 
 
@@ -433,6 +630,19 @@ def haversine_km(lat1, lng1, lat2, lng2) -> float:
     dl = math.radians(lng2 - lng1)
     a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
     return 6371 * 2 * math.asin(min(1, math.sqrt(a)))
+
+
+def line_price(price: int, qty: int, bulk_qty, bulk_price) -> int:
+    """Bulk offer: jaise 10 Maggi = Rs140. Jitne poore set utne bulk bhav par, baaki normal bhav par."""
+    if bulk_qty and bulk_price is not None and bulk_qty >= 2 and bulk_price < bulk_qty * price:
+        return (qty // bulk_qty) * bulk_price + (qty % bulk_qty) * price
+    return price * qty
+
+
+def eta_minutes(prep: Optional[int], dist_km: float) -> int:
+    """Andaaza: taiyari ka time + ~4 min/km, 5 min ke gol."""
+    t = (prep or 15) + math.ceil(max(dist_km, 0) * 4)
+    return int(math.ceil(t / 5.0) * 5)
 
 
 def calc_charge(s, dist_km: float) -> int:
@@ -587,25 +797,25 @@ async def notify_support(row, who: str, email: Optional[str]):
 # Ek group = aapas me milte-julte saman. "pasta" likho to noodles/macaroni/maggi bhi dikhe (par pasta sabse upar).
 RELATED_GROUPS = [
     {"pasta", "macaroni", "noodle", "noodles", "spaghetti", "vermicelli", "sevai", "semiya", "maggi", "yippee",
-     "penne", "chowmein", "hakka", "पास्ता", "नूडल्स", "मैगी", "सेवई"},
-    {"atta", "flour", "maida", "besan", "sooji", "suji", "rava", "wheat", "आटा", "मैदा", "बेसन", "सूजी"},
-    {"rice", "chawal", "basmati", "poha", "चावल", "पोहा"},
-    {"dal", "daal", "pulse", "pulses", "lentil", "toor", "moong", "masoor", "chana", "urad", "arhar", "rajma", "दाल", "चना", "राजमा"},
-    {"oil", "tel", "ghee", "refined", "mustard", "sunflower", "soyabean", "soybean", "groundnut", "desi", "तेल", "घी", "सरसों"},
-    {"biscuit", "biscuits", "cookie", "cookies", "cracker", "marie", "rusk", "बिस्कुट"},
-    {"chips", "namkeen", "kurkure", "bhujia", "snack", "snacks", "wafer", "lays", "mixture", "sev", "नमकीन", "चिप्स"},
-    {"tea", "chai", "patti", "coffee", "चाय", "कॉफ़ी", "कॉफी"},
-    {"milk", "doodh", "curd", "dahi", "paneer", "cheese", "dairy", "lassi", "cream", "yogurt", "दूध", "दही", "पनीर"},
-    {"soap", "sabun", "detergent", "surf", "washing", "dishwash", "cleaner", "vim", "साबुन", "सर्फ"},
-    {"shampoo", "conditioner", "hair", "शैम्पू"},
-    {"toothpaste", "colgate", "pepsodent", "toothbrush", "dental", "mouthwash", "टूथपेस्ट"},
-    {"cold", "drink", "cola", "pepsi", "coke", "sprite", "fanta", "soda", "juice", "maaza", "frooti", "slice", "थम्स"},
-    {"chocolate", "candy", "toffee", "kitkat", "munch", "eclairs", "sweet", "sweets", "चॉकलेट", "टॉफी"},
-    {"sauce", "ketchup", "mayonnaise", "vinegar", "pickle", "achar", "jam", "सॉस", "अचार"},
-    {"masala", "spice", "spices", "mirch", "haldi", "turmeric", "jeera", "dhania", "chilli", "garam", "मसाला", "मिर्च", "हल्दी", "जीरा"},
-    {"sugar", "cheeni", "sakkar", "jaggery", "gud", "salt", "namak", "चीनी", "गुड़", "नमक"},
-    {"bread", "pav", "bun", "toast", "cake", "ब्रेड", "पाव"},
-    {"egg", "eggs", "anda", "अंडा"},
+     "penne", "chowmein", "hakka", "पास्ता", "नूडल्स", "नूडल", "मैगी", "सेवई", "मेकरोनी", "सेवइयां"},
+    {"atta", "flour", "maida", "besan", "sooji", "suji", "rava", "wheat", "आटा", "मैदा", "बेसन", "सूजी", "रवा", "चक्की"},
+    {"rice", "chawal", "basmati", "poha", "चावल", "पोहा", "बासमती"},
+    {"dal", "daal", "pulse", "pulses", "lentil", "toor", "moong", "masoor", "chana", "urad", "arhar", "rajma", "दाल", "चना", "राजमा", "मूंग", "मसूर", "उड़द", "अरहर", "तूर"},
+    {"oil", "tel", "ghee", "refined", "mustard", "sunflower", "soyabean", "soybean", "groundnut", "desi", "तेल", "घी", "सरसों", "सरसो", "रिफाइंड", "सोयाबीन", "मूंगफली"},
+    {"biscuit", "biscuits", "cookie", "cookies", "cracker", "marie", "rusk", "बिस्कुट", "बिस्किट", "कुकीज़", "रस्क"},
+    {"chips", "namkeen", "kurkure", "bhujia", "snack", "snacks", "wafer", "lays", "mixture", "sev", "नमकीन", "चिप्स", "कुरकुरे", "भुजिया", "सेव", "स्नैक्स"},
+    {"tea", "chai", "patti", "coffee", "चाय", "चायपत्ती", "पत्ती", "कॉफ़ी", "कॉफी"},
+    {"milk", "doodh", "curd", "dahi", "paneer", "cheese", "dairy", "lassi", "cream", "yogurt", "दूध", "दही", "पनीर", "लस्सी", "चीज़", "क्रीम", "मक्खन", "बटर", "butter", "makhan", "amul"},
+    {"soap", "sabun", "detergent", "surf", "washing", "dishwash", "cleaner", "vim", "साबुन", "सर्फ", "डिटर्जेंट", "निरमा", "विम", "वाशिंग"},
+    {"shampoo", "conditioner", "hair", "शैम्पू", "शैंपू", "कंडीशनर", "बाल"},
+    {"toothpaste", "colgate", "pepsodent", "toothbrush", "dental", "mouthwash", "टूथपेस्ट", "पेस्ट", "ब्रश", "मंजन", "कोलगेट"},
+    {"cold", "drink", "cola", "pepsi", "coke", "sprite", "fanta", "soda", "juice", "maaza", "frooti", "slice", "थम्स", "कोल्ड", "ड्रिंक", "कोल्डड्रिंक", "जूस", "सोडा", "पेप्सी", "कोक"},
+    {"chocolate", "candy", "toffee", "kitkat", "munch", "eclairs", "sweet", "sweets", "चॉकलेट", "टॉफी", "मिठाई", "कैंडी"},
+    {"sauce", "ketchup", "mayonnaise", "vinegar", "pickle", "achar", "jam", "सॉस", "केचप", "अचार", "जैम", "सिरका"},
+    {"masala", "spice", "spices", "mirch", "haldi", "turmeric", "jeera", "dhania", "chilli", "garam", "मसाला", "मिर्च", "हल्दी", "जीरा", "धनिया", "गरम"},
+    {"sugar", "cheeni", "sakkar", "jaggery", "gud", "salt", "namak", "चीनी", "शक्कर", "गुड़", "नमक"},
+    {"bread", "pav", "bun", "toast", "cake", "ब्रेड", "पाव", "केक", "बन", "टोस्ट"},
+    {"egg", "eggs", "anda", "अंडा", "अंडे"},
 ]
 
 
@@ -719,6 +929,19 @@ class StoreUpdateIn(Strict):
     cod_enabled: Optional[bool] = None
     online_qr_enabled: Optional[bool] = None
     is_open: Optional[bool] = None
+    opens_at: Optional[str] = None      # "HH:MM"
+    closes_at: Optional[str] = None
+    clear_hours: Optional[bool] = None  # true = timing hata do
+    prep_minutes: Optional[int] = Field(default=None, ge=5, le=120)
+
+    @field_validator("opens_at", "closes_at")
+    @classmethod
+    def _hhmm(cls, v):
+        if v is None:
+            return v
+        if not HHMM_RE.match(v):
+            raise ValueError(T("bad_hours"))
+        return v
 
     @field_validator("phone")
     @classmethod
@@ -741,7 +964,7 @@ def _img_ref(v: Optional[str]) -> Optional[str]:
     if v is None or v == "":
         return None
     v = v.strip()
-    if re.match(r"^/img/\d{1,12}$", v) or (v.startswith("https://") and len(v) <= 300):
+    if re.fullmatch(r"/img/(\d{1,12}|[0-9a-f]{32}\.(jpg|png))", v) or (v.startswith("https://") and len(v) <= 300):
         return v
     raise ValueError(T("invalid_field", field="image_url"))
 
@@ -755,7 +978,7 @@ class AddFromMasterIn(Strict):
 
 
 class SupportIn(Strict):
-    category: str = Field(pattern=r"^(ORDER|PAYMENT|OTHER)$")
+    category: str = Field(pattern=r"^(ORDER|PAYMENT|DELIVERY|PRODUCT|ACCOUNT|SHOP|OTHER)$")
     order_code: Optional[str] = Field(default=None, max_length=20)
     message: str = Field(min_length=5, max_length=1000)
 
@@ -787,10 +1010,37 @@ class NewProductIn(Strict):
     _i = field_validator("image_url")(_img_ref)
 
 
+class ReviewIn(Strict):
+    rating: int = Field(ge=1, le=5)
+    comment: Optional[str] = Field(default=None, max_length=300)
+
+
+class BlockIn(Strict):
+    reason: Optional[str] = Field(default=None, max_length=200)
+
+
 class InventoryPatchIn(Strict):
     custom_price: Optional[int] = Field(default=None, ge=0, le=100000)
     in_stock: Optional[bool] = None
+    stock_qty: Optional[int] = Field(default=None, ge=0, le=100000)
+    clear_stock: Optional[bool] = None   # true = quantity track karna band
     custom_name: Optional[str] = Field(default=None, max_length=150)
+    bulk_qty: Optional[int] = Field(default=None, ge=2, le=1000)
+    bulk_price: Optional[int] = Field(default=None, ge=0, le=1000000)
+    clear_bulk: Optional[bool] = None   # true = bulk offer hata do
+
+
+HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+class KhataAddIn(Strict):
+    phone: str = Field(min_length=10, max_length=15)
+
+
+class KhataEntryIn(Strict):
+    kind: str = Field(pattern=r"^(CREDIT|PAYMENT)$")
+    amount: int = Field(ge=1, le=100000)
+    note: Optional[str] = Field(default=None, max_length=120)
 
 
 class CartItemIn(Strict):
@@ -801,7 +1051,8 @@ class CartItemIn(Strict):
 class OrderIn(Strict):
     store_id: int
     items: List[CartItemIn] = Field(min_length=1, max_length=60)
-    payment_pref: Optional[str] = Field(default=None, pattern=r"^(COD|UPI)$")
+    payment_pref: Optional[str] = Field(default=None, pattern=r"^(COD|UPI|KHATA)$")
+    note: Optional[str] = Field(default=None, max_length=200)
 
 
 class CancelIn(Strict):
@@ -813,7 +1064,7 @@ class RejectIn(Strict):
 
 
 class DeliverIn(Strict):
-    collected_via: str = Field(pattern=r"^(CASH|UPI)$")
+    collected_via: str = Field(pattern=r"^(CASH|UPI|KHATA)$")
     utr_number: Optional[str] = None
 
     @field_validator("utr_number")
@@ -920,22 +1171,56 @@ async def upload_image(request: Request, uid: int = Depends(uid_dep)):
         mime = "image/png"
     else:
         raise HTTPException(400, T("photo_type"))
+    if not storage.is_ready():
+        raise HTTPException(503, T("storage_unavailable"))
     async with pool().acquire() as c:
         n = await c.fetchval("SELECT COUNT(*) FROM images WHERE user_id=$1", uid)
-        if n >= MAX_IMGS_PER_USER:
-            raise HTTPException(429, T("photo_limit"))
-        iid = await c.fetchval("INSERT INTO images (user_id, mime, data) VALUES ($1,$2,$3) RETURNING id", uid, mime, data)
-    return {"url": f"/img/{iid}"}
-
-
-@app.get("/img/{image_id}")
-async def get_image(image_id: int):
+    if n >= MAX_IMGS_PER_USER:
+        raise HTTPException(429, T("photo_limit"))
+    file_key = f"{uuid.uuid4().hex}.{'png' if mime == 'image/png' else 'jpg'}"
+    try:   # boto3 blocking hai -> threadpool me, event loop band nahi hoga
+        await run_in_threadpool(storage.upload_bytes, file_key, data, mime)
+    except Exception as e:  # noqa
+        print("B2 upload fail:", repr(e))
+        raise HTTPException(503, T("storage_unavailable"))
     async with pool().acquire() as c:
-        r = await c.fetchrow("SELECT mime, data FROM images WHERE id=$1", image_id)
-    if not r:
+        await c.execute("INSERT INTO images (user_id, file_key) VALUES ($1,$2)", uid, file_key)
+    return {"url": f"/img/{file_key}"}
+
+
+FILE_KEY_RE = re.compile(r"^[0-9a-f]{32}\.(jpg|png)$")
+
+
+@app.get("/img/{file_key}")
+async def get_image(file_key: str):
+    """Private bucket: 1 ghante ka pre-signed link bana ke redirect. Purane numeric links (/img/12) bhi chalte hain."""
+    if file_key.isascii() and file_key.isdigit() and len(file_key) <= 12:
+        async with pool().acquire() as c:
+            try:
+                if IMG_LEGACY:
+                    r = await c.fetchrow("SELECT file_key, mime, data FROM images WHERE id=$1", int(file_key))
+                else:
+                    r = await c.fetchrow("SELECT file_key FROM images WHERE id=$1", int(file_key))
+            except asyncpg.UndefinedColumnError:     # migration abhi poori hui
+                r = await c.fetchrow("SELECT file_key FROM images WHERE id=$1", int(file_key))
+        if not r:
+            raise HTTPException(404, T("photo_missing"))
+        if r["file_key"] is None:                       # abhi B2 me shift nahi hui purani photo
+            if r["data"] is None:
+                raise HTTPException(404, T("photo_missing"))
+            return Response(content=bytes(r["data"]), media_type=r["mime"],
+                            headers={"Cache-Control": "public, max-age=3600"})
+        file_key = r["file_key"]
+    elif not FILE_KEY_RE.fullmatch(file_key):
         raise HTTPException(404, T("photo_missing"))
-    return Response(content=bytes(r["data"]), media_type=r["mime"],
-                    headers={"Cache-Control": "public, max-age=31536000, immutable"})
+    if not storage.is_ready():
+        raise HTTPException(503, T("storage_unavailable"))
+    try:
+        url = await run_in_threadpool(storage.presigned_url, file_key)
+    except Exception as e:  # noqa
+        print("B2 presign fail:", repr(e))
+        raise HTTPException(503, T("storage_unavailable"))
+    return RedirectResponse(url, status_code=302, headers={"Cache-Control": "public, max-age=1200"})
 
 
 # ------------------------------------------------------------------ store application + profile
@@ -976,6 +1261,15 @@ async def store_update(b: StoreUpdateIn, s=Depends(owner_dep)):
     data = b.model_dump(exclude_none=True)
     if not data:
         raise HTTPException(400, T("nothing_changed"))
+    if data.pop("clear_hours", False):
+        data.pop("opens_at", None); data.pop("closes_at", None)
+        data["opens_at"] = None; data["closes_at"] = None
+    elif "opens_at" in data or "closes_at" in data:
+        if "opens_at" not in data or "closes_at" not in data or data["opens_at"] >= data["closes_at"]:
+            raise HTTPException(400, T("bad_hours"))
+        data["opens_at"] = datetime.time.fromisoformat(data["opens_at"])
+        data["closes_at"] = datetime.time.fromisoformat(data["closes_at"])
+        data["auto_closed_on"] = None; data["auto_opened_on"] = None
     cod = data.get("cod_enabled", s["cod_enabled"])
     online = data.get("online_qr_enabled", s["online_qr_enabled"])
     upi = data.get("upi_id", s["upi_id"])
@@ -1002,22 +1296,27 @@ async def nearby_stores(lat: float = Query(ge=-90, le=90), lng: float = Query(ge
       SELECT * FROM (
         SELECT {STORE_PUBLIC}, {dist} AS distance_km
         FROM stores
-        WHERE status='APPROVED'
+        WHERE status='APPROVED' AND NOT suspended
           AND latitude  BETWEEN $1::float8 - $3::float8 AND $1::float8 + $3::float8
           AND longitude BETWEEN $2::float8 - $4::float8 AND $2::float8 + $4::float8
       ) s
       WHERE distance_km <= $5::float8
       ORDER BY is_open DESC, distance_km ASC
       LIMIT 50"""
+    await maybe_sweep()
     async with pool().acquire() as c:
         rows = await c.fetch(q, lat, lng, dlat, dlng, radius_km)
+        favs = {r["store_id"] for r in await c.fetch("SELECT store_id FROM favorite_stores WHERE user_id=$1", uid)}
     out = []
     for r in rows:
         d = dict(r)
         d["distance_km"] = round(d["distance_km"], 2)
         d["delivery_charge"] = calc_charge(d, d["distance_km"])
         d["deliverable"] = d["distance_km"] <= d["max_delivery_km"]
+        d["eta_min"] = eta_minutes(d.get("prep_minutes"), d["distance_km"])
+        d["is_fav"] = d["id"] in favs
         out.append(d)
+    out.sort(key=lambda x: (not x["is_fav"], not x["is_open"], x["distance_km"]))
     return out
 
 
@@ -1040,12 +1339,12 @@ async def nearby_products(lat: float = Query(ge=-90, le=90), lng: float = Query(
       SELECT * FROM (
         SELECT DISTINCT ON (m.id)
                i.id AS inventory_id, COALESCE(i.custom_name, m.name) AS name, m.brand, m.unit, m.category,
-               m.mrp, i.custom_price AS price, m.image_url, s.id AS store_id, s.shop_name,
+               m.mrp, i.custom_price AS price, i.bulk_qty, i.bulk_price, m.image_url, s.id AS store_id, s.shop_name,
                ROUND(({dist})::numeric, 2)::float8 AS distance_km, {rank} AS rank
         FROM store_inventory i
         JOIN master_products m ON m.id = i.master_product_id
         JOIN stores s ON s.id = i.store_id
-        WHERE s.status='APPROVED' AND s.is_open AND i.in_stock
+        WHERE s.status='APPROVED' AND NOT s.suspended AND s.is_open AND i.in_stock
           AND s.latitude  BETWEEN $1::float8 - $3::float8 AND $1::float8 + $3::float8
           AND s.longitude BETWEEN $2::float8 - $4::float8 AND $2::float8 + $4::float8
           AND {dist} <= $5::float8
@@ -1076,10 +1375,11 @@ async def _user_loc(c, uid: int):
 async def store_catalog(store_id: int, q: Optional[str] = None, category: Optional[str] = None,
                         uid: int = Depends(uid_dep)):
     async with pool().acquire() as c:
-        s = await c.fetchrow(f"SELECT {STORE_PUBLIC} FROM stores WHERE id=$1 AND status='APPROVED'", store_id)
+        s = await c.fetchrow(f"SELECT {STORE_PUBLIC} FROM stores WHERE id=$1 AND status='APPROVED' AND NOT suspended", store_id)
         if not s:
             raise HTTPException(404, T("store_not_found"))
         ulat, ulng = await _user_loc(c, uid)
+        is_fav = bool(await c.fetchval("SELECT 1 FROM favorite_stores WHERE user_id=$1 AND store_id=$2", uid, store_id))
         conds, args = ["i.store_id=$1", "i.in_stock = TRUE"], [store_id]
         cond, rank = smart_search(q, "COALESCE(i.custom_name, m.name)", "m.brand", args)
         conds.append(cond)
@@ -1089,7 +1389,7 @@ async def store_catalog(store_id: int, q: Optional[str] = None, category: Option
         order = f"{rank}, name" if (q and q.strip()) else "m.category, name"
         rows = await c.fetch(
             f"""SELECT i.id AS inventory_id, COALESCE(i.custom_name, m.name) AS name, m.brand, m.unit, m.category,
-                       m.mrp, i.custom_price AS price, m.image_url, i.store_id
+                       m.mrp, i.custom_price AS price, i.bulk_qty, i.bulk_price, m.image_url, i.store_id, i.stock_qty
                 FROM store_inventory i JOIN master_products m ON m.id = i.master_product_id
                 WHERE {' AND '.join(conds)} ORDER BY {order} LIMIT 300""", *args)
         cats = await c.fetch(
@@ -1097,7 +1397,8 @@ async def store_catalog(store_id: int, q: Optional[str] = None, category: Option
                WHERE i.store_id=$1 AND i.in_stock ORDER BY 1""", store_id)
     sd = dict(s)
     dist = round(haversine_km(ulat, ulng, s["latitude"], s["longitude"]), 2)
-    sd.update(distance_km=dist, delivery_charge=calc_charge(sd, dist), deliverable=dist <= sd["max_delivery_km"])
+    sd.update(distance_km=dist, delivery_charge=calc_charge(sd, dist), deliverable=dist <= sd["max_delivery_km"],
+              eta_min=eta_minutes(sd.get("prep_minutes"), dist), is_fav=is_fav)
     products = []
     for r in rows:
         d = dict(r)
@@ -1110,15 +1411,21 @@ async def store_catalog(store_id: int, q: Optional[str] = None, category: Option
 @app.get("/api/stores/{store_id}/quote")
 async def store_quote(store_id: int, uid: int = Depends(uid_dep)):
     async with pool().acquire() as c:
-        s = await c.fetchrow("SELECT * FROM stores WHERE id=$1 AND status='APPROVED'", store_id)
+        s = await c.fetchrow("SELECT * FROM stores WHERE id=$1 AND status='APPROVED' AND NOT suspended", store_id)
         if not s:
             raise HTTPException(404, T("store_not_found"))
         ulat, ulng = await _user_loc(c, uid)
+        kb = await c.fetchrow(
+            """SELECT a.id, COALESCE(SUM(CASE e.kind WHEN 'CREDIT' THEN e.amount ELSE -e.amount END),0)::int AS balance
+               FROM khata_accounts a LEFT JOIN khata_entries e ON e.account_id=a.id
+               WHERE a.store_id=$1 AND a.user_id=$2 GROUP BY a.id""", store_id, uid)
+        khata = {"has": bool(kb), "balance": kb["balance"] if kb else 0}
     dist = round(haversine_km(ulat, ulng, s["latitude"], s["longitude"]), 2)
     return {"shop_name": s["shop_name"], "is_open": s["is_open"], "distance_km": dist,
             "delivery_charge": calc_charge(s, dist), "deliverable": dist <= s["max_delivery_km"],
             "max_delivery_km": s["max_delivery_km"], "min_order_amount": s["min_order_amount"],
-            "cod_enabled": s["cod_enabled"], "online_qr_enabled": s["online_qr_enabled"]}
+            "cod_enabled": s["cod_enabled"], "online_qr_enabled": s["online_qr_enabled"],
+            "eta_min": eta_minutes(s["prep_minutes"], dist), "khata": khata}
 
 
 # ------------------------------------------------------------------ orders (customer)
@@ -1129,7 +1436,7 @@ async def place_order(o: OrderIn, bg: BackgroundTasks, uid: int = Depends(uid_de
             u = await c.fetchrow("SELECT * FROM users WHERE id=$1", uid)
             if not u or not profile_complete(u):
                 raise HTTPException(400, T("profile_incomplete"))
-            s = await c.fetchrow("SELECT * FROM stores WHERE id=$1 AND status='APPROVED'", o.store_id)
+            s = await c.fetchrow("SELECT * FROM stores WHERE id=$1 AND status='APPROVED' AND NOT suspended", o.store_id)
             if not s:
                 raise HTTPException(404, T("store_not_found"))
             if s["user_id"] == uid:
@@ -1140,6 +1447,9 @@ async def place_order(o: OrderIn, bg: BackgroundTasks, uid: int = Depends(uid_de
                 raise HTTPException(400, T("no_cod"))
             if o.payment_pref == "UPI" and not s["online_qr_enabled"]:
                 raise HTTPException(400, T("no_upi_pay"))
+            if o.payment_pref == "KHATA" and not await c.fetchval(
+                    "SELECT 1 FROM khata_accounts WHERE store_id=$1 AND user_id=$2", o.store_id, uid):
+                raise HTTPException(400, T("no_khata"))
             dist = round(haversine_km(u["latitude"], u["longitude"], s["latitude"], s["longitude"]), 2)
             if dist > s["max_delivery_km"]:
                 raise HTTPException(400, T("too_far", max=f"{s['max_delivery_km']:g}", dist=f"{dist:g}"))
@@ -1148,23 +1458,34 @@ async def place_order(o: OrderIn, bg: BackgroundTasks, uid: int = Depends(uid_de
                 merged[it.inventory_id] = merged.get(it.inventory_id, 0) + it.qty
             rows = await c.fetch(
                 """SELECT i.id, COALESCE(i.custom_name, m.name) AS name, m.brand, m.unit, m.image_url,
-                          i.custom_price AS price, i.in_stock
+                          i.custom_price AS price, i.in_stock, i.stock_qty, i.bulk_qty, i.bulk_price
                    FROM store_inventory i JOIN master_products m ON m.id=i.master_product_id
-                   WHERE i.store_id=$1 AND i.id = ANY($2::bigint[])""", o.store_id, list(merged.keys()))
+                   WHERE i.store_id=$1 AND i.id = ANY($2::bigint[]) ORDER BY i.id FOR UPDATE OF i""",
+                o.store_id, list(merged.keys()))
             by_id = {r["id"]: r for r in rows}
-            items, subtotal, bad = [], 0, []
+            items, subtotal, bad, short, low = [], 0, [], [], []
             for inv_id, qty in merged.items():
                 r = by_id.get(inv_id)
                 if not r or not r["in_stock"]:
                     bad.append(r["name"] if r else f"item {inv_id}")
                     continue
                 qty = min(qty, 50)
-                line = r["price"] * qty
+                if r["stock_qty"] is not None and qty > r["stock_qty"]:
+                    short.append(f"{r['name']} ({r['stock_qty']})")
+                    continue
+                if r["stock_qty"] is not None:
+                    left = r["stock_qty"] - qty
+                    await c.execute("UPDATE store_inventory SET stock_qty=$2, in_stock=($2 > 0) WHERE id=$1", inv_id, left)
+                    if left <= LOW_STOCK_AT:
+                        low.append(f"{r['name']}: {left}")
+                line = line_price(r["price"], qty, r["bulk_qty"], r["bulk_price"])
                 subtotal += line
                 items.append({"inventory_id": inv_id, "name": r["name"], "brand": r["brand"], "unit": r["unit"],
                               "price": r["price"], "qty": qty, "line_total": line, "image_url": r["image_url"]})
             if bad:
                 raise HTTPException(409, T("out_of_stock_items", items=", ".join(bad)))
+            if short:
+                raise HTTPException(409, T("stock_short", items=", ".join(short)))
             if subtotal < s["min_order_amount"]:
                 raise HTTPException(400, T("min_order", min=s['min_order_amount'], more=s['min_order_amount'] - subtotal))
             charge = calc_charge(s, dist)
@@ -1173,15 +1494,31 @@ async def place_order(o: OrderIn, bg: BackgroundTasks, uid: int = Depends(uid_de
             address = (addr + (" | " + extra if extra else "")) if addr else (extra or "Location pin se")
             row = await c.fetchrow(
                 """INSERT INTO orders (user_id, store_id, items_json, subtotal, delivery_charge, total_amount,
-                       delivery_distance_km, payment_pref, customer_name, customer_phone, customer_address)
-                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *""",
+                       delivery_distance_km, payment_pref, customer_name, customer_phone, customer_address, note)
+                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *""",
                 uid, o.store_id, items, subtotal, charge, subtotal + charge, dist, o.payment_pref,
-                u["name"], u["phone"], address)
+                u["name"], u["phone"], address, (o.note or "").strip() or None)
     bg.add_task(push, s["user_id"], "NEW_ORDER", "new_order", order_id=row["id"], code=row["order_code"], total=row["total_amount"], name=u["name"])
+    if low:
+        bg.add_task(push, s["user_id"], "LOW_STOCK", "low_stock", items="; ".join(low[:4]))
     return dict(row)
 
 
-_ORDER_WITH_STORE = """SELECT o.*, s.shop_name, s.phone AS store_phone
+async def restore_stock(row: dict):
+    """Order cancel/reject hone par stock wapas (sirf jin items ka qty track hota hai)."""
+    async with pool().acquire() as c:
+        async with c.transaction():
+            for it in (row.get("items_json") or []):
+                if isinstance(it, dict) and it.get("inventory_id") and it.get("qty"):
+                    await c.execute(
+                        """UPDATE store_inventory SET stock_qty = stock_qty + $2,
+                                  in_stock = CASE WHEN stock_qty = 0 THEN TRUE ELSE in_stock END
+                           WHERE id=$1 AND store_id=$3 AND stock_qty IS NOT NULL""",
+                        int(it["inventory_id"]), int(it["qty"]), row["store_id"])
+
+
+_ORDER_WITH_STORE = """SELECT o.*, s.shop_name, s.phone AS store_phone,
+                       (SELECT rv.rating FROM reviews rv WHERE rv.order_id = o.id) AS my_rating
                        FROM orders o JOIN stores s ON s.id=o.store_id"""
 
 
@@ -1254,10 +1591,47 @@ async def transition(order_id: int, allowed: list, set_sql: str, args: list,
 async def customer_cancel(order_id: int, b: CancelIn, bg: BackgroundTasks, uid: int = Depends(uid_dep)):
     row = await transition(order_id, ["PLACED", "ACCEPTED"], "order_status='CANCELLED', cancel_reason=$A1",
                            [b.reason], user_id=uid)
+    await restore_stock(row)
     async with pool().acquire() as c:
         owner = await c.fetchval("SELECT user_id FROM stores WHERE id=$1", row["store_id"])
     bg.add_task(push, owner, "ORDER_CANCELLED", "order_cancelled", order_id=row["id"], code=row["order_code"])
     return row
+
+
+@app.post("/api/orders/{order_id}/review")
+async def review_order(order_id: int, b: ReviewIn, bg: BackgroundTasks, uid: int = Depends(uid_dep)):
+    async with pool().acquire() as c:
+        o = await c.fetchrow("SELECT id, store_id, order_code, order_status FROM orders WHERE id=$1 AND user_id=$2",
+                             order_id, uid)
+        if not o:
+            raise HTTPException(404, T("order_not_found"))
+        if o["order_status"] != "DELIVERED":
+            raise HTTPException(409, T("review_not_delivered"))
+        comment = (b.comment or "").strip() or None
+        r = await c.fetchrow(
+            """INSERT INTO reviews (order_id, store_id, user_id, rating, comment) VALUES ($1,$2,$3,$4,$5)
+               ON CONFLICT (order_id) DO NOTHING RETURNING id""", order_id, o["store_id"], uid, b.rating, comment)
+        if not r:
+            raise HTTPException(409, T("review_exists"))
+        owner = await c.fetchval("SELECT user_id FROM stores WHERE id=$1", o["store_id"])
+    bg.add_task(push, owner, "NEW_REVIEW", "new_review", order_id=order_id, code=o["order_code"], stars=b.rating)
+    return {"ok": True, "rating": b.rating}
+
+
+@app.get("/api/stores/{store_id}/reviews")
+async def store_reviews(store_id: int, limit: int = Query(default=30, ge=1, le=100), uid: int = Depends(uid_dep)):
+    async with pool().acquire() as c:
+        agg = await c.fetchrow(
+            "SELECT ROUND(AVG(rating)::numeric,1)::float8 AS avg, COUNT(*)::int AS n FROM reviews WHERE store_id=$1", store_id)
+        rows = await c.fetch(
+            """SELECT r.rating, r.comment, r.created_at, split_part(u.name, ' ', 1) AS user_name
+               FROM reviews r JOIN users u ON u.id=r.user_id
+               WHERE r.store_id=$1 ORDER BY r.created_at DESC LIMIT $2""", store_id, limit)
+        dist = await c.fetch("SELECT rating, COUNT(*)::int AS n FROM reviews WHERE store_id=$1 GROUP BY rating", store_id)
+    counts = {int(r["rating"]): r["n"] for r in dist}
+    return {"rating_avg": agg["avg"], "rating_count": agg["n"],
+            "distribution": [counts.get(i, 0) for i in (1, 2, 3, 4, 5)],
+            "reviews": [dict(r) for r in rows]}
 
 
 @app.get("/api/orders/{order_id}/reorder")
@@ -1271,7 +1645,7 @@ async def reorder(order_id: int, uid: int = Depends(uid_dep)):
         ids = [it["inventory_id"] for it in o["items_json"]]
         rows = await c.fetch(
             """SELECT i.id AS inventory_id, COALESCE(i.custom_name, m.name) AS name, m.brand, m.unit, m.category,
-                      m.mrp, i.custom_price AS price, m.image_url, i.store_id, i.in_stock
+                      m.mrp, i.custom_price AS price, i.bulk_qty, i.bulk_price, i.stock_qty, m.image_url, i.store_id, i.in_stock
                FROM store_inventory i JOIN master_products m ON m.id=i.master_product_id
                WHERE i.store_id=$1 AND i.id = ANY($2::bigint[])""", o["store_id"], ids)
     cur = {r["inventory_id"]: dict(r) for r in rows}
@@ -1422,16 +1796,34 @@ def merge_lookup(results: list) -> Optional[dict]:
 
 
 async def off_lookup(code: str) -> Optional[dict]:
-    """Teen free catalogs (food / beauty / products) + upcitemdb ek saath. Key nahi chahiye. Photo na mile to doosre se."""
+    """providers.py: 9 APIs ek saath + Gemini AI + web image search (keys api_keys.env / Render env se)."""
     try:
-        variants = code_variants(code)
-        async with httpx.AsyncClient(timeout=8, headers={"User-Agent": "MohallaMart/2.1 (kirana app)"}) as cl:
-            jobs = [_fetch_one(cl, base, v) for v in variants for base in OFF_SOURCES]
-            jobs += [_fetch_upc(cl, v) for v in variants]
-            results = await asyncio.gather(*jobs)
-        return merge_lookup(list(results))
-    except Exception:
+        return await asyncio.wait_for(providers.lookup(code), timeout=40)
+    except Exception as e:  # noqa
+        print("barcode lookup fail:", repr(e))
         return None
+
+
+async def rehost_image(uid: int, info: dict) -> Optional[str]:
+    """Web ki photo download -> chhoti JPEG -> apne /img/N par save (link kabhi na tute). Na ho paye to https link hi."""
+    url = info.get("image_url")
+    if not url or str(url).startswith("/img/"):
+        return url
+    if not storage.is_ready():
+        return url if providers.https_url(url) else None
+    res = await providers.fetch_small_image(url, info.get("image_candidates"))
+    if not res:
+        return url if providers.https_url(url) else None
+    data, mime = res
+    file_key = f"{uuid.uuid4().hex}.jpg"
+    try:
+        await run_in_threadpool(storage.upload_bytes, file_key, data, mime)
+        async with pool().acquire() as c:
+            await c.execute("INSERT INTO images (user_id, file_key) VALUES ($1,$2)", uid, file_key)
+    except Exception as e:  # noqa
+        print("rehost fail:", repr(e))
+        return url if providers.https_url(url) else None
+    return f"/img/{file_key}"
 
 
 @app.get("/api/products/barcode/{code}")
@@ -1445,6 +1837,7 @@ async def by_barcode(code: str, s=Depends(owner_dep)):
     if not m:
         info = await off_lookup(code)
         if info:
+            info["image_url"] = await rehost_image(s["user_id"], info)
             async with pool().acquire() as c:
                 m = await c.fetchrow(
                     """INSERT INTO master_products (barcode, name, brand, unit, category, mrp, image_url)
@@ -1457,9 +1850,10 @@ async def by_barcode(code: str, s=Depends(owner_dep)):
         # catalog me hai par photo nahi: dobara online dhundo (pehle photo na mili ho, ab mil jaye)
         info = await off_lookup(code)
         if info and info.get("image_url"):
+            img = await rehost_image(s["user_id"], info)
             async with pool().acquire() as c:
                 m = await c.fetchrow("UPDATE master_products SET image_url=$2 WHERE id=$1 AND image_url IS NULL RETURNING *",
-                                     m["id"], info["image_url"]) or m
+                                     m["id"], img) or m
     if not m:
         return {"found": False, "barcode": code}
     async with pool().acquire() as c:
@@ -1473,6 +1867,45 @@ async def by_barcode(code: str, s=Depends(owner_dep)):
         suggested = m["mrp"]
     return {"found": True, "barcode": code, "from_web": from_web, "product": dict(m),
             "already_in_shop": dict(inv) if inv else None, "suggested_price": suggested}
+
+
+@app.get("/api/admin/barcode-test")
+async def admin_barcode_test(code: str = Query(min_length=6, max_length=14), uid: int = Depends(admin_dep)):
+    """Admin: har barcode API alag se chala ke dikhao (kaunsi key lagi, kaunsi chali, kitni der)."""
+    if not BARCODE_RE.match(code):
+        raise HTTPException(400, T("bad_barcode"))
+    return await providers.debug_all(code)
+
+
+@app.get("/api/admin/admins")
+async def admin_list_admins(uid: int = Depends(admin_dep)):
+    async with pool().acquire() as c:
+        rows = await c.fetch("SELECT email, added_at FROM admins ORDER BY added_at")
+    return [dict(r) for r in rows]
+
+
+class AdminEmailIn(Strict):
+    email: str = Field(min_length=5, max_length=120, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+@app.post("/api/admin/admins")
+async def admin_add_admin(b: AdminEmailIn, uid: int = Depends(admin_dep)):
+    em = b.email.strip().lower()
+    async with pool().acquire() as c:
+        await c.execute("INSERT INTO admins (email) VALUES ($1) ON CONFLICT DO NOTHING", em)
+    ADMIN_EMAILS.add(em)
+    return {"ok": True}
+
+
+@app.delete("/api/admin/admins/{email}")
+async def admin_remove_admin(email: str, uid: int = Depends(admin_dep)):
+    em = email.strip().lower()
+    if em in _BUILTIN_ADMINS:
+        raise HTTPException(400, "Built-in admin ko hata nahi sakte")
+    async with pool().acquire() as c:
+        await c.execute("DELETE FROM admins WHERE email=$1", em)
+    ADMIN_EMAILS.discard(em)
+    return {"ok": True}
 
 
 @app.get("/api/products/suggest")
@@ -1510,12 +1943,21 @@ async def add_from_master(b: AddFromMasterIn, s=Depends(owner_dep)):
 async def new_product(b: NewProductIn, s=Depends(owner_dep)):
     async with pool().acquire() as c:
         async with c.transaction():
-            m = await c.fetchrow(
-                """INSERT INTO master_products (barcode, name, brand, unit, category, mrp, image_url)
-                   VALUES ($1,$2,$3,$4,$5,$6,$7)
-                   ON CONFLICT (barcode) DO UPDATE SET image_url=COALESCE(master_products.image_url, EXCLUDED.image_url)
-                   RETURNING *""",
-                b.barcode, b.name.strip(), b.brand, b.unit.strip(), b.category, b.mrp, b.image_url)
+            m = None
+            if b.barcode.startswith("MM"):
+                # bina-barcode (haath se likha) saman: wahi naam+unit pehle se ho to wahi use karo, photo na ho to ab laga do
+                m = await c.fetchrow(
+                    """UPDATE master_products SET image_url = COALESCE(image_url, $3)
+                       WHERE id = (SELECT id FROM master_products WHERE barcode LIKE 'MM%%'
+                                   AND lower(name)=lower($1) AND lower(unit)=lower($2) ORDER BY (image_url IS NULL), id LIMIT 1)
+                       RETURNING *""", b.name.strip(), b.unit.strip(), b.image_url)
+            if m is None:
+                m = await c.fetchrow(
+                    """INSERT INTO master_products (barcode, name, brand, unit, category, mrp, image_url)
+                       VALUES ($1,$2,$3,$4,$5,$6,$7)
+                       ON CONFLICT (barcode) DO UPDATE SET image_url=COALESCE(master_products.image_url, EXCLUDED.image_url)
+                       RETURNING *""",
+                    b.barcode, b.name.strip(), b.brand, b.unit.strip(), b.category, b.mrp, b.image_url)
             inv = await c.fetchrow(
                 """INSERT INTO store_inventory (store_id, master_product_id, custom_price) VALUES ($1,$2,$3)
                    ON CONFLICT (store_id, master_product_id) DO UPDATE SET custom_price=EXCLUDED.custom_price, in_stock=TRUE
@@ -1531,21 +1973,45 @@ async def my_inventory(s=Depends(owner_dep), q: Optional[str] = None):
     async with pool().acquire() as c:
         rows = await c.fetch(
             f"""SELECT i.id AS inventory_id, COALESCE(i.custom_name, m.name) AS name, m.brand, m.unit, m.category,
-                       m.mrp, i.custom_price AS price, i.in_stock, m.image_url, m.barcode
+                       m.mrp, i.custom_price AS price, i.in_stock, i.stock_qty, i.bulk_qty, i.bulk_price, m.image_url, m.barcode
                 FROM store_inventory i JOIN master_products m ON m.id=i.master_product_id
                 WHERE i.store_id=$1 AND {cond} ORDER BY {order} LIMIT 500""", *args)
-    return [dict(r) for r in rows]
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["low_stock"] = d["stock_qty"] is not None and d["stock_qty"] <= LOW_STOCK_AT
+        out.append(d)
+    return out
 
 
 @app.patch("/api/inventory/{inv_id}")
 async def patch_inventory(inv_id: int, b: InventoryPatchIn, s=Depends(owner_dep)):
     data = b.model_dump(exclude_none=True)
+    clear = data.pop("clear_stock", False)
+    if clear:
+        data.pop("stock_qty", None)
+        data["stock_qty"] = None
+    elif "stock_qty" in data and "in_stock" not in data:
+        data["in_stock"] = data["stock_qty"] > 0
+    if data.pop("clear_bulk", False):
+        data.pop("bulk_qty", None); data.pop("bulk_price", None)
+        data["bulk_qty"] = None; data["bulk_price"] = None
+    elif ("bulk_qty" in data) != ("bulk_price" in data):
+        raise HTTPException(400, T("bad_bulk"))
+    elif "bulk_qty" in data:
+        async with pool().acquire() as c:
+            cur_price = await c.fetchval("SELECT custom_price FROM store_inventory WHERE id=$1 AND store_id=$2", inv_id, s["id"])
+        if cur_price is None:
+            raise HTTPException(404, T("item_not_found"))
+        price = data.get("custom_price", cur_price)
+        if data["bulk_price"] >= data["bulk_qty"] * price:
+            raise HTTPException(400, T("bad_bulk"))
     if not data:
         raise HTTPException(400, T("nothing_changed"))
     sets = ", ".join(f"{k}=${i + 3}" for i, k in enumerate(data))
     async with pool().acquire() as c:
         row = await c.fetchrow(
-            f"UPDATE store_inventory SET {sets} WHERE id=$1 AND store_id=$2 RETURNING id, custom_price, in_stock",
+            f"UPDATE store_inventory SET {sets} WHERE id=$1 AND store_id=$2 RETURNING id, custom_price, in_stock, stock_qty, bulk_qty, bulk_price",
             inv_id, s["id"], *data.values())
     if not row:
         raise HTTPException(404, T("item_not_found"))
@@ -1600,6 +2066,7 @@ async def accept_order(order_id: int, bg: BackgroundTasks, s=Depends(owner_dep))
 async def reject_order(order_id: int, b: RejectIn, bg: BackgroundTasks, s=Depends(owner_dep)):
     row = await transition(order_id, ["PLACED", "ACCEPTED"], "order_status='CANCELLED', cancel_reason=$A1",
                            [b.reason], store_id=s["id"])
+    await restore_stock(row)
     _notify_customer(bg, row, "order_rejected", shop=s["shop_name"], reason_code=b.reason)
     return row
 
@@ -1614,11 +2081,299 @@ async def out_for_delivery(order_id: int, bg: BackgroundTasks, s=Depends(owner_d
 @app.post("/api/store/orders/{order_id}/deliver")
 async def deliver_order(order_id: int, b: DeliverIn, bg: BackgroundTasks, s=Depends(owner_dep)):
     utr = b.utr_number if b.collected_via == "UPI" else None
+    on_khata = b.collected_via == "KHATA"
+    if on_khata:
+        async with pool().acquire() as c:
+            ok = await c.fetchval(
+                """SELECT 1 FROM orders o JOIN khata_accounts a ON a.store_id=o.store_id AND a.user_id=o.user_id
+                   WHERE o.id=$1 AND o.store_id=$2""", order_id, s["id"])
+        if not ok:
+            raise HTTPException(400, T("store_no_khata"))
     row = await transition(order_id, ["OUT_FOR_DELIVERY"],
-                           "order_status='DELIVERED', payment_status='PAID', payment_method=$A1, utr_number=$A2",
-                           [b.collected_via, utr], store_id=s["id"])
+                           ("order_status='DELIVERED', payment_method=$A1" if on_khata else
+                            "order_status='DELIVERED', payment_status='PAID', payment_method=$A1, utr_number=$A2"),
+                           [b.collected_via] if on_khata else [b.collected_via, utr], store_id=s["id"])
+    if on_khata:
+        async with pool().acquire() as c:
+            await c.execute(
+                """INSERT INTO khata_entries (account_id, kind, amount, order_id, note)
+                   SELECT a.id, 'CREDIT', $3, $1, $4 FROM khata_accounts a WHERE a.store_id=$2 AND a.user_id=$5
+                   ON CONFLICT DO NOTHING""", order_id, s["id"], row["total_amount"], row["order_code"], row["user_id"])
     _notify_customer(bg, row, "order_delivered", total=row["total_amount"])
     return row
+
+
+@app.get("/api/store/summary")
+async def store_summary(days: int = Query(default=1, ge=1, le=90), s=Depends(owner_dep)):
+    """Dukaandaar ka hisaab: aaj (ya pichhle N din) ki bikri, Cash vs UPI, top saman. Din = India time."""
+    tz = "Asia/Kolkata"
+    since = "((now() AT TIME ZONE 'Asia/Kolkata')::date - ($2::int - 1))"
+    day_of = f"(updated_at AT TIME ZONE '{tz}')::date"
+    async with pool().acquire() as c:
+        tot = await c.fetchrow(
+            f"""SELECT COUNT(*)::int AS orders, COALESCE(SUM(total_amount),0)::bigint AS sales,
+                       COALESCE(SUM(subtotal),0)::bigint AS items_sales,
+                       COALESCE(SUM(delivery_charge),0)::bigint AS delivery,
+                       COALESCE(SUM(total_amount) FILTER (WHERE payment_method='CASH'),0)::bigint AS cash,
+                       COALESCE(SUM(total_amount) FILTER (WHERE payment_method='UPI'),0)::bigint AS upi,
+                       COALESCE(SUM(total_amount) FILTER (WHERE payment_method='KHATA'),0)::bigint AS khata,
+                       COUNT(*) FILTER (WHERE payment_method='KHATA')::int AS khata_orders,
+                       COUNT(*) FILTER (WHERE payment_method='CASH')::int AS cash_orders,
+                       COUNT(*) FILTER (WHERE payment_method='UPI')::int AS upi_orders
+                FROM orders WHERE store_id=$1 AND order_status='DELIVERED' AND {day_of} >= {since}""", s["id"], days)
+        cancelled = await c.fetchval(
+            f"SELECT COUNT(*)::int FROM orders WHERE store_id=$1 AND order_status='CANCELLED' AND {day_of} >= {since}",
+            s["id"], days)
+        active = await c.fetchval(
+            "SELECT COUNT(*)::int FROM orders WHERE store_id=$1 AND order_status IN ('PLACED','ACCEPTED','OUT_FOR_DELIVERY')",
+            s["id"])
+        top = await c.fetch(
+            f"""SELECT it->>'name' AS name, SUM((it->>'qty')::int)::int AS qty, SUM((it->>'line_total')::int)::bigint AS amount
+                FROM orders o, jsonb_array_elements(o.items_json) it
+                WHERE o.store_id=$1 AND o.order_status='DELIVERED' AND (o.updated_at AT TIME ZONE '{tz}')::date >= {since}
+                GROUP BY 1 ORDER BY 3 DESC LIMIT 5""", s["id"], days)
+        daily = await c.fetch(
+            f"""SELECT {day_of} AS day, COUNT(*)::int AS orders, COALESCE(SUM(total_amount),0)::bigint AS sales
+                FROM orders WHERE store_id=$1 AND order_status='DELIVERED' AND {day_of} >= {since}
+                GROUP BY 1 ORDER BY 1 DESC""", s["id"], days)
+        low = await c.fetch(
+            """SELECT i.id AS inventory_id, COALESCE(i.custom_name, m.name) AS name, m.unit, i.stock_qty
+               FROM store_inventory i JOIN master_products m ON m.id=i.master_product_id
+               WHERE i.store_id=$1 AND i.stock_qty IS NOT NULL AND i.stock_qty <= $2 ORDER BY i.stock_qty, name LIMIT 30""",
+            s["id"], LOW_STOCK_AT)
+        rating = await c.fetchrow("SELECT ROUND(AVG(rating)::numeric,1)::float8 AS avg, COUNT(*)::int AS n FROM reviews WHERE store_id=$1", s["id"])
+        khata_pending = await c.fetchval(
+            """SELECT COALESCE(SUM(CASE e.kind WHEN 'CREDIT' THEN e.amount ELSE -e.amount END),0)::bigint
+               FROM khata_accounts a JOIN khata_entries e ON e.account_id=a.id WHERE a.store_id=$1""", s["id"])
+    return {"days": days, "totals": dict(tot), "cancelled": cancelled, "active_orders": active,
+            "top_products": [dict(r) for r in top], "daily": [dict(r) for r in daily],
+            "low_stock": [dict(r) for r in low], "low_stock_at": LOW_STOCK_AT,
+            "khata_pending": khata_pending,
+            "rating_avg": rating["avg"], "rating_count": rating["n"]}
+
+
+# ------------------------------------------------------------------ favourite shops
+@app.get("/api/favorites")
+async def list_favorites(uid: int = Depends(uid_dep)):
+    async with pool().acquire() as c:
+        rows = await c.fetch("SELECT store_id FROM favorite_stores WHERE user_id=$1 ORDER BY created_at DESC", uid)
+    return [r["store_id"] for r in rows]
+
+
+@app.post("/api/favorites/{store_id}")
+async def add_favorite(store_id: int, uid: int = Depends(uid_dep)):
+    async with pool().acquire() as c:
+        if not await c.fetchval("SELECT 1 FROM stores WHERE id=$1 AND status='APPROVED'", store_id):
+            raise HTTPException(404, T("store_not_found"))
+        await c.execute("INSERT INTO favorite_stores (user_id, store_id) VALUES ($1,$2) ON CONFLICT DO NOTHING", uid, store_id)
+    return {"ok": True, "is_fav": True}
+
+
+@app.delete("/api/favorites/{store_id}")
+async def remove_favorite(store_id: int, uid: int = Depends(uid_dep)):
+    async with pool().acquire() as c:
+        await c.execute("DELETE FROM favorite_stores WHERE user_id=$1 AND store_id=$2", uid, store_id)
+    return {"ok": True, "is_fav": False}
+
+
+# ------------------------------------------------------------------ khata book (udhaar)
+_KHATA_BAL = "COALESCE(SUM(CASE e.kind WHEN 'CREDIT' THEN e.amount ELSE -e.amount END),0)::int"
+
+
+@app.post("/api/store/khata")
+async def khata_add(b: KhataAddIn, bg: BackgroundTasks, s=Depends(owner_dep)):
+    digits = re.sub(r"\D", "", b.phone)[-10:]
+    async with pool().acquire() as c:
+        u = await c.fetchrow("SELECT id, name, phone FROM users WHERE phone=$1 AND NOT blocked ORDER BY id LIMIT 1", digits)
+        if not u:
+            raise HTTPException(404, T("khata_user_none"))
+        if u["id"] == s["user_id"]:
+            raise HTTPException(400, T("khata_self"))
+        row = await c.fetchrow(
+            """INSERT INTO khata_accounts (store_id, user_id) VALUES ($1,$2)
+               ON CONFLICT (store_id, user_id) DO UPDATE SET store_id=EXCLUDED.store_id RETURNING id, (xmax = 0) AS created""",
+            s["id"], u["id"])
+    if row["created"]:
+        bg.add_task(push, u["id"], "KHATA", "khata_added", shop=s["shop_name"])
+    return {"id": row["id"], "user_id": u["id"], "name": u["name"], "phone": u["phone"], "balance": 0, "created": row["created"]}
+
+
+@app.get("/api/store/khata")
+async def khata_list(s=Depends(owner_dep)):
+    async with pool().acquire() as c:
+        rows = await c.fetch(
+            f"""SELECT a.id, a.user_id, u.name, u.phone, {_KHATA_BAL} AS balance, MAX(e.created_at) AS last_at
+                FROM khata_accounts a JOIN users u ON u.id=a.user_id LEFT JOIN khata_entries e ON e.account_id=a.id
+                WHERE a.store_id=$1 GROUP BY a.id, u.name, u.phone ORDER BY balance DESC, u.name""", s["id"])
+    out = [dict(r) for r in rows]
+    return {"accounts": out, "total_due": sum(max(r["balance"], 0) for r in out)}
+
+
+async def _khata_owned(c, acc_id: int, store_id: int):
+    a = await c.fetchrow(
+        f"""SELECT a.id, a.user_id, u.name, u.phone, {_KHATA_BAL} AS balance
+            FROM khata_accounts a JOIN users u ON u.id=a.user_id LEFT JOIN khata_entries e ON e.account_id=a.id
+            WHERE a.id=$1 AND a.store_id=$2 GROUP BY a.id, u.name, u.phone""", acc_id, store_id)
+    if not a:
+        raise HTTPException(404, T("khata_not_found"))
+    return a
+
+
+@app.get("/api/store/khata/{acc_id}")
+async def khata_detail(acc_id: int, s=Depends(owner_dep)):
+    async with pool().acquire() as c:
+        a = await _khata_owned(c, acc_id, s["id"])
+        rows = await c.fetch("SELECT id, kind, amount, note, order_id, created_at FROM khata_entries WHERE account_id=$1 ORDER BY id DESC LIMIT 200", acc_id)
+    return {"account": dict(a), "entries": [dict(r) for r in rows]}
+
+
+@app.post("/api/store/khata/{acc_id}/entry")
+async def khata_entry(acc_id: int, b: KhataEntryIn, bg: BackgroundTasks, s=Depends(owner_dep)):
+    async with pool().acquire() as c:
+        async with c.transaction():
+            await c.execute("SELECT 1 FROM khata_accounts WHERE id=$1 AND store_id=$2 FOR UPDATE", acc_id, s["id"])
+            a = await _khata_owned(c, acc_id, s["id"])
+            if b.kind == "PAYMENT" and b.amount > a["balance"]:
+                raise HTTPException(400, T("khata_over", bal=max(a["balance"], 0)))
+            await c.execute("INSERT INTO khata_entries (account_id, kind, amount, note) VALUES ($1,$2,$3,$4)",
+                            acc_id, b.kind, b.amount, (b.note or "").strip() or None)
+    bal = a["balance"] + (b.amount if b.kind == "CREDIT" else -b.amount)
+    bg.add_task(push, a["user_id"], "KHATA", "khata_entry", shop=s["shop_name"], amount=b.amount, bal=bal,
+                what=("credit" if b.kind == "CREDIT" else "paid"))
+    return {"ok": True, "balance": bal}
+
+
+@app.delete("/api/store/khata/{acc_id}")
+async def khata_remove(acc_id: int, s=Depends(owner_dep)):
+    async with pool().acquire() as c:
+        a = await _khata_owned(c, acc_id, s["id"])
+        if a["balance"] != 0:
+            raise HTTPException(400, T("khata_not_zero", bal=a["balance"]))
+        await c.execute("DELETE FROM khata_accounts WHERE id=$1", acc_id)
+    return {"ok": True}
+
+
+@app.get("/api/khata")
+async def my_khatas(uid: int = Depends(uid_dep)):
+    async with pool().acquire() as c:
+        rows = await c.fetch(
+            f"""SELECT a.id, a.store_id, st.shop_name, st.phone AS store_phone, {_KHATA_BAL} AS balance
+                FROM khata_accounts a JOIN stores st ON st.id=a.store_id LEFT JOIN khata_entries e ON e.account_id=a.id
+                WHERE a.user_id=$1 GROUP BY a.id, st.shop_name, st.phone ORDER BY balance DESC""", uid)
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/khata/{acc_id}")
+async def my_khata_detail(acc_id: int, uid: int = Depends(uid_dep)):
+    async with pool().acquire() as c:
+        a = await c.fetchrow(
+            f"""SELECT a.id, a.store_id, st.shop_name, st.phone AS store_phone, {_KHATA_BAL} AS balance
+                FROM khata_accounts a JOIN stores st ON st.id=a.store_id LEFT JOIN khata_entries e ON e.account_id=a.id
+                WHERE a.id=$1 AND a.user_id=$2 GROUP BY a.id, st.shop_name, st.phone""", acc_id, uid)
+        if not a:
+            raise HTTPException(404, T("khata_not_found"))
+        rows = await c.fetch("SELECT id, kind, amount, note, created_at FROM khata_entries WHERE account_id=$1 ORDER BY id DESC LIMIT 200", acc_id)
+    return {"account": dict(a), "entries": [dict(r) for r in rows]}
+
+
+# ------------------------------------------------------------------ dukaan ka time (auto open/close) + daily report
+IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+_last_sweep = 0.0
+REPORT_HOUR = int(os.environ.get("DAILY_REPORT_HOUR", "22"))
+
+
+async def sweep_hours() -> dict:
+    """closes_at ke baad is_open=false, opens_at par true (har din ek baar; owner baad me khud badle to wo chalega)."""
+    now = datetime.datetime.now(IST)
+    t, today = now.time().replace(tzinfo=None), now.date()
+    async with pool().acquire() as c:
+        closed = await c.fetch(
+            """UPDATE stores SET is_open=FALSE, auto_closed_on=$2
+               WHERE status='APPROVED' AND is_open AND closes_at IS NOT NULL AND $1 >= closes_at
+                 AND auto_closed_on IS DISTINCT FROM $2 RETURNING user_id""", t, today)
+        opened = await c.fetch(
+            """UPDATE stores SET is_open=TRUE, auto_opened_on=$2
+               WHERE status='APPROVED' AND NOT suspended AND NOT is_open AND opens_at IS NOT NULL AND $1 >= opens_at
+                 AND (closes_at IS NULL OR $1 < closes_at) AND auto_opened_on IS DISTINCT FROM $2
+                 AND (cod_enabled OR (online_qr_enabled AND upi_id IS NOT NULL)) RETURNING user_id""", t, today)
+    for r in closed:
+        await push(r["user_id"], "AUTO_CLOSE", "auto_close")
+    for r in opened:
+        await push(r["user_id"], "AUTO_OPEN", "auto_open")
+    return {"closed": len(closed), "opened": len(opened)}
+
+
+async def maybe_sweep():
+    global _last_sweep
+    if time.monotonic() - _last_sweep < 30:
+        return
+    _last_sweep = time.monotonic()
+    try:
+        await sweep_hours()
+    except Exception as e:  # noqa
+        print("sweep error:", repr(e))
+
+
+async def build_daily_report() -> tuple[str, str]:
+    today = datetime.datetime.now(IST).date()
+    async with pool().acquire() as c:
+        o = await c.fetchrow(
+            """SELECT COUNT(*)::int AS placed,
+                      COUNT(*) FILTER (WHERE order_status='DELIVERED')::int AS delivered,
+                      COUNT(*) FILTER (WHERE order_status='CANCELLED')::int AS cancelled,
+                      COALESCE(SUM(total_amount) FILTER (WHERE order_status='DELIVERED'),0)::bigint AS sales
+               FROM orders WHERE (created_at AT TIME ZONE 'Asia/Kolkata')::date = $1""", today)
+        users = await c.fetchval("SELECT COUNT(*)::int FROM users WHERE (created_at AT TIME ZONE 'Asia/Kolkata')::date=$1", today)
+        shops = await c.fetchval("SELECT COUNT(*)::int FROM stores WHERE (created_at AT TIME ZONE 'Asia/Kolkata')::date=$1", today)
+        pending = await c.fetchval("SELECT COUNT(*)::int FROM stores WHERE status='PENDING'")
+        support = await c.fetchval("SELECT COUNT(*)::int FROM support_messages WHERE status='OPEN'")
+        top = await c.fetch(
+            """SELECT s.shop_name, COUNT(*)::int AS n, COALESCE(SUM(o.total_amount),0)::bigint AS amt
+               FROM orders o JOIN stores s ON s.id=o.store_id
+               WHERE o.order_status='DELIVERED' AND (o.created_at AT TIME ZONE 'Asia/Kolkata')::date=$1
+               GROUP BY s.shop_name ORDER BY amt DESC LIMIT 5""", today)
+    lines = [f"MohallaMart - daily report ({today:%d %b %Y})", "",
+             f"Orders placed: {o['placed']}", f"Delivered: {o['delivered']}   Cancelled: {o['cancelled']}",
+             f"Sales (delivered): Rs {o['sales']}", "",
+             f"New users today: {users}", f"New shops today: {shops}",
+             f"Shops waiting for approval: {pending}", f"Open support messages: {support}"]
+    if top:
+        lines += ["", "Top shops today:"] + [f"- {r['shop_name']}: {r['n']} orders, Rs {r['amt']}" for r in top]
+    return f"MohallaMart daily report - {today:%d %b}", "\n".join(lines)
+
+
+async def send_daily_report(force: bool = False) -> bool:
+    today = datetime.datetime.now(IST).date().isoformat()
+    async with pool().acquire() as c:
+        last = await c.fetchval("SELECT value FROM app_state WHERE key='report_date'")
+        if last == today and not force:
+            return False
+        await c.execute("INSERT INTO app_state (key, value) VALUES ('report_date',$1) ON CONFLICT (key) DO UPDATE SET value=$1", today)
+    subject, body = await build_daily_report()
+    for em in sorted(ADMIN_EMAILS):
+        await send_email(em, subject, body)
+    return True
+
+
+async def _background_loop():
+    while True:
+        try:
+            await asyncio.sleep(60)
+            await sweep_hours()
+            if datetime.datetime.now(IST).hour >= REPORT_HOUR:
+                await send_daily_report()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa
+            print("background loop error:", repr(e))
+
+
+@app.post("/api/admin/daily-report")
+async def admin_daily_report(uid: int = Depends(admin_dep)):
+    """Abhi ka report admin ko email + app me text bhi wapas."""
+    subject, body = await build_daily_report()
+    await send_daily_report(force=True)
+    return {"subject": subject, "body": body}
 
 
 # ------------------------------------------------------------------ support (customer / dukaandaar -> admin)
@@ -1683,6 +2438,7 @@ async def admin_stores(status: str = Query(pattern="^(PENDING|APPROVED|REJECTED)
         rows = await c.fetch(
             """SELECT s.id, s.shop_name, s.shop_photo_url, s.owner_photo_url, s.phone, s.address, s.famous_place,
                       s.area_name, s.latitude, s.longitude, s.status, s.reject_reason, s.is_open, s.created_at,
+                      s.suspended, s.suspended_reason,
                       u.name AS owner_name, u.email AS owner_email,
                       (SELECT COUNT(*) FROM store_inventory i WHERE i.store_id=s.id) AS product_count,
                       (SELECT COUNT(*) FROM store_inventory i WHERE i.store_id=s.id AND NOT i.in_stock) AS out_of_stock,
@@ -1744,12 +2500,55 @@ async def admin_users(limit: int = Query(default=200, ge=1, le=500), offset: int
                       _=Depends(admin_dep)):
     async with pool().acquire() as c:
         rows = await c.fetch(
-            """SELECT u.id, u.name, u.email, u.phone, u.area_name, u.created_at,
+            """SELECT u.id, u.name, u.email, u.phone, u.area_name, u.created_at, u.blocked, u.blocked_reason,
+                      s.id AS store_id, s.suspended AS store_suspended,
                       (SELECT COUNT(*) FROM orders o WHERE o.user_id=u.id) AS order_count,
                       s.status AS store_status, s.shop_name
                FROM users u LEFT JOIN stores s ON s.user_id=u.id
                ORDER BY u.created_at DESC LIMIT $1 OFFSET $2""", limit, offset)
     return [dict(r) for r in rows]
+
+
+@app.post("/api/admin/users/{user_id}/block")
+async def admin_block_user(user_id: int, b: BlockIn, admin: int = Depends(admin_dep)):
+    async with pool().acquire() as c:
+        email = await c.fetchval("SELECT email FROM users WHERE id=$1", user_id)
+        if email is None:
+            raise HTTPException(404, T("user_not_found"))
+        if user_id == admin or is_admin_email(email):
+            raise HTTPException(400, T("cant_block_admin"))
+        await c.execute("UPDATE users SET blocked=TRUE, blocked_reason=$2, fcm_token=NULL WHERE id=$1", user_id, b.reason)
+    BLOCKED.add(user_id)
+    return {"ok": True, "blocked": True}
+
+
+@app.post("/api/admin/users/{user_id}/unblock")
+async def admin_unblock_user(user_id: int, _=Depends(admin_dep)):
+    async with pool().acquire() as c:
+        res = await c.execute("UPDATE users SET blocked=FALSE, blocked_reason=NULL WHERE id=$1", user_id)
+    if res.endswith("0"):
+        raise HTTPException(404, T("user_not_found"))
+    BLOCKED.discard(user_id)
+    return {"ok": True, "blocked": False}
+
+
+@app.post("/api/admin/stores/{store_id}/suspend")
+async def admin_suspend_store(store_id: int, b: BlockIn, _=Depends(admin_dep)):
+    async with pool().acquire() as c:
+        res = await c.execute("UPDATE stores SET suspended=TRUE, suspended_reason=$2, is_open=FALSE WHERE id=$1",
+                              store_id, b.reason)
+    if res.endswith("0"):
+        raise HTTPException(404, T("store_not_found"))
+    return {"ok": True, "suspended": True}
+
+
+@app.post("/api/admin/stores/{store_id}/unsuspend")
+async def admin_unsuspend_store(store_id: int, _=Depends(admin_dep)):
+    async with pool().acquire() as c:
+        res = await c.execute("UPDATE stores SET suspended=FALSE, suspended_reason=NULL WHERE id=$1", store_id)
+    if res.endswith("0"):
+        raise HTTPException(404, T("store_not_found"))
+    return {"ok": True, "suspended": False}
 
 
 @app.get("/api/admin/orders")

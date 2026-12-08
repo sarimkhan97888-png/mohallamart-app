@@ -106,6 +106,7 @@ class Prefs(ctx: Context) {
         val keepFcm = fcmToken
         val keepLang = sp.getString("lang", null)   // logout par bhasha na badle
         sp.edit().clear().apply()
+        com.mohallamart.app.util.OfflineCache.clear()
         if (secure !== sp) secure.edit().clear().apply()
         fcmToken = keepFcm
         if (keepLang != null) sp.edit().putString("lang", keepLang).apply()

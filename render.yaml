@@ -22,3 +22,26 @@ services:
         sync: false                  # Firebase/Google "Web client ID"
       - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false                  # service-account JSON (optional, push ke liye)
+      # ---- barcode APIs (sab optional; jo key ho wahi lagao) ----
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SERPER_API_KEY
+        sync: false
+      - key: BARCODELOOKUP_KEY
+        sync: false
+      - key: GOUPC_KEY
+        sync: false
+      - key: EANSEARCH_TOKEN
+        sync: false
+      - key: UPCITEMDB_KEY
+        sync: false
+      - key: UPCDATABASE_KEY
+        sync: false
+      - key: SPOONACULAR_KEY
+        sync: false
+      - key: BRAVE_API_KEY
+        sync: false
+      - key: GOOGLE_CSE_KEY
+        sync: false
+      - key: GOOGLE_CSE_CX
+        sync: false

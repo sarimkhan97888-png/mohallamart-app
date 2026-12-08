@@ -6,185 +6,289 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.chip.Chip
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.button.MaterialButton
 import com.mohallamart.app.R
 import com.mohallamart.app.data.Net
+import com.mohallamart.app.data.StoreSession
 import com.mohallamart.app.data.SupportIn
-import com.mohallamart.app.data.SupportMsg
 import com.mohallamart.app.data.apiCall
+import com.mohallamart.app.data.userMessage
 import com.mohallamart.app.databinding.ActivitySupportBinding
-import com.mohallamart.app.databinding.ItemInfoSectionBinding
-import com.mohallamart.app.util.Loading
-import com.mohallamart.app.util.MmDialog
+import com.mohallamart.app.databinding.ItemChatBotBinding
+import com.mohallamart.app.databinding.ItemChatNoteBinding
+import com.mohallamart.app.databinding.ItemChatUserBinding
+import com.mohallamart.app.util.dp
 import com.mohallamart.app.util.prettyTime
 import com.mohallamart.app.util.show
 import com.mohallamart.app.util.toast
 import com.mohallamart.app.util.tr
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Support: app ke andar message (save hokar admin ko jata hai) ya seedha email. */
+/**
+ * Support = chat jaisa. Bot topic puchta hai -> taiyaar messages (36) me se sahi wala chuno -> team ko jata hai.
+ * Khud likhne par bhi milta-julta message dhoondh ke category aur madad-tip de deta hai.
+ * Neeche hamesha email option.
+ */
 class SupportActivity : BaseActivity() {
     private lateinit var b: ActivitySupportBinding
-    private var category = "ORDER"
-    private var formOpen = false
+    private val chat = ChatAdapter()
+    private var recentOrders: List<String> = emptyList()
+    private var level = 0                     // 0 = topics, 1 = us topic ke messages
     private var sending = false
+    private var lastPanel: (() -> Unit)? = null
+    private var showingSuggestions = false
+
+    private class Pending(val category: String, val message: String, val orderCode: String?, val tip: String?)
 
     private fun mail() = getString(R.string.support_email)
+    private val isShopkeeper get() = StoreSession.store?.status == "APPROVED"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         b = ActivitySupportBinding.inflate(layoutInflater)
         setContentView(b.root)
 
-        // back arrow + system back: form khula ho to pehle form band
         b.btnBack.setOnClickListener { onBackPressedDispatcher.onBackPressed() }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (formOpen && !sending) toggleForm(false) else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+                when {
+                    sending -> {}
+                    level > 0 -> { level = 0; showTopics() }
+                    else -> { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+                }
             }
         })
 
         b.tvHeader.text = tr("Support", "सहायता")
-        b.tvHeroTitle.text = tr("How can we help?", "हम कैसे मदद करें?")
-        b.tvHeroSub.text = tr("Problem with an order or a payment? Write to us — we save your message and look into it.",
-            "ऑर्डर या पेमेंट में दिक्कत है? हमें लिखें — हम आपका संदेश सुरक्षित रखकर उसे देखेंगे।")
-        b.tvOptMsgTitle.text = tr("Send a message here", "यहीं संदेश भेजें")
-        b.tvOptMsgSub.text = tr("Saved in the app and sent to our team", "ऐप में सेव होकर हमारी टीम को जाता है")
-        b.tvOptMailTitle.text = tr("Email us", "ईमेल करें")
-        b.tvOptMailSub.text = tr("Write your problem to ${mail()}", "अपनी समस्या ${mail()} पर लिखें")
-        b.optMessage.setOnClickListener { toggleForm(!formOpen) }
-        b.optEmail.setOnClickListener { openMail() }
+        b.tvSub.text = tr("We reply to your message soon", "हम जल्द आपके संदेश का जवाब देंगे")
+        b.etInput.hint = tr("Or type your problem here…", "या अपनी समस्या यहाँ लिखें…")
+        b.tvHelpMail.text = tr("📧 For more help, email us at ${mail()}", "📧 और मदद के लिए हमें ${mail()} पर ईमेल करें")
+        b.tvHelpMail.setOnClickListener { openMail() }
 
-        b.tvTopic.text = tr("What is it about?", "किस बारे में है?")
-        setupTopics()
-        b.tilOrder.hint = tr("Order number (optional)", "ऑर्डर नंबर (वैकल्पिक)")
-        b.tilMsg.hint = tr("Describe your problem", "अपनी समस्या लिखें")
-        b.btnSend.text = tr("📨  Send message", "📨  संदेश भेजें")
-        b.btnSend.setOnClickListener { send() }
-        b.tvHistory.text = tr("📂  My messages", "📂  मेरे संदेश")
+        b.rvChat.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = false }
+        b.rvChat.adapter = chat
+        b.rvChat.itemAnimator = androidx.recyclerview.widget.DefaultItemAnimator()
 
-        // ek-ek karke aate hain
-        listOf(b.hero, b.options).forEachIndexed { i, v ->
-            v.alpha = 0f; v.translationY = 40f
-            v.animate().alpha(1f).translationY(0f).setStartDelay(100L * i).setDuration(320).start()
-        }
-        loadRecentOrders()
-        loadHistory()
-    }
+        b.btnSend.setOnClickListener { onTyped() }
+        b.etInput.doAfterTextChanged { t -> suggestFor(t?.toString().orEmpty()) }
 
-    private fun toggleForm(open: Boolean) {
-        formOpen = open
-        b.tvOptArrow.animate().rotation(if (open) 180f else 0f).setDuration(200).start()
-        if (open) {
-            b.form.alpha = 0f; b.form.show(true)
-            b.form.animate().alpha(1f).setDuration(250).start()
-        } else b.form.show(false)
-    }
-
-    private fun setupTopics() {
-        val topics = listOf(
-            Triple("ORDER", "🛍️", tr("Order", "ऑर्डर")),
-            Triple("PAYMENT", "💳", tr("Payment", "पेमेंट")),
-            Triple("OTHER", "💬", tr("Other", "अन्य"))
-        )
-        b.chipTopic.removeAllViews()
-        topics.forEach { (code, emoji, label) ->
-            b.chipTopic.addView(Chip(this).apply {
-                id = View.generateViewId()
-                text = "$emoji $label"
-                tag = code
-                isCheckable = true
-                isCheckedIconVisible = false
-                isChecked = code == category
-            })
-        }
-        b.chipTopic.setOnCheckedStateChangeListener { g, ids ->
-            val id = ids.firstOrNull() ?: return@setOnCheckedStateChangeListener
-            category = g.findViewById<Chip>(id).tag as String
-        }
-    }
-
-    private fun loadRecentOrders() {
         lifecycleScope.launch {
-            apiCall { Net.api.myOrders() }.onSuccess { list ->
-                val recent = list.take(5)
-                if (recent.isEmpty()) return@onSuccess
-                b.tvRecent.text = tr("Tap to pick a recent order", "हाल का ऑर्डर चुनने के लिए दबाएँ")
-                b.tvRecent.show(true); b.scrollRecent.show(true)
-                b.chipRecent.removeAllViews()
-                recent.forEach { o ->
-                    b.chipRecent.addView(Chip(this@SupportActivity).apply {
-                        text = o.orderCode
-                        setOnClickListener { b.etOrder.setText(o.orderCode) }
-                    })
+            // purane messages + recent orders (chat ke upar)
+            apiCall { Net.api.myOrders() }.onSuccess { l -> recentOrders = l.take(5).map { it.orderCode } }
+            apiCall { Net.api.mySupport() }.onSuccess { list ->
+                val old = list.take(8).reversed()
+                if (old.isNotEmpty()) {
+                    chat.add(Msg.Note(tr("Your earlier messages", "आपके पिछले संदेश")))
+                    old.forEach { m ->
+                        val st = if (m.status == "DONE") tr("✅ Resolved", "✅ हल हुआ") else tr("⏳ Open", "⏳ खुला")
+                        chat.add(Msg.User(m.message + "\n\n" + st + " • " + m.createdAt.prettyTime()))
+                    }
+                    chat.add(Msg.Note(tr("— new chat —", "— नई चैट —")))
                 }
+            }
+            val name = Net.prefs.userName.substringBefore(' ').ifBlank { tr("there", "जी") }
+            botSay(tr("Hi $name! 👋 I'm your MohallaMart helper. What do you need help with?",
+                "नमस्ते $name! 👋 मैं आपका मोहल्लामार्ट सहायक हूँ। आपको किस बारे में मदद चाहिए?"))
+            showTopics()
+        }
+    }
+
+    // ---------------- chat helpers ----------------
+    private suspend fun botSay(text: String) {
+        delay(280)
+        chat.add(Msg.Bot(text)); scrollDown()
+    }
+
+    private fun userSay(text: String) { chat.add(Msg.User(text)); scrollDown() }
+    private fun scrollDown() = b.rvChat.post { if (chat.itemCount > 0) b.rvChat.smoothScrollToPosition(chat.itemCount - 1) }
+
+    /** Neeche ke "reply" buttons (quick replies). */
+    private fun showReplies(items: List<Pair<String, () -> Unit>>, primaryFirst: Boolean = false) {
+        if (items.isNotEmpty()) { /* nayi list: suggestions flag wahi rahe jo caller ne set kiya */ } else showingSuggestions = false
+        val box = b.replies
+        box.removeAllViews()
+        if (items.isEmpty()) { b.svReplies.show(false); return }
+        items.forEachIndexed { i, (label, action) ->
+            val btn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = label
+                isAllCaps = false
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                cornerRadius = dp(22)
+                minimumHeight = dp(48)
+                textSize = 14f
+                if (primaryFirst && i == 0) {
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.mm_primary)); setTextColor(getColor(android.R.color.white))
+                } else setTextColor(getColor(R.color.mm_text))
+                setOnClickListener { if (!sending) action() }
+            }
+            box.addView(btn, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4); bottomMargin = dp(2) })
+            btn.alpha = 0f; btn.translationY = dp(14).toFloat()
+            btn.animate().alpha(1f).translationY(0f).setStartDelay(35L * i.coerceAtMost(10)).setDuration(220).start()
+        }
+        b.svReplies.show(true)
+        b.svReplies.post {   // bahut options ho to ek limit tak hi unchi (scroll hoga)
+            val maxH = (resources.displayMetrics.heightPixels * 0.42f).toInt()
+            val lp = b.svReplies.layoutParams
+            lp.height = if (box.height > maxH) maxH else ViewGroup.LayoutParams.WRAP_CONTENT
+            b.svReplies.layoutParams = lp
+        }
+    }
+
+    // ---------------- flow ----------------
+    private fun showTopics() {
+        level = 0
+        val list = SupportCatalog.topics.filter { it.code != "SHOP" || isShopkeeper }
+        val panel = { showReplies(list.map { t -> t.label to { onTopic(t) } }) }
+        lastPanel = panel; panel()
+    }
+
+    private fun onTopic(t: Topic) {
+        level = 1
+        showReplies(emptyList())
+        userSay(t.label)
+        lifecycleScope.launch {
+            if (t.code == "OTHER") botSay(tr("Pick one, or just type your message below 👇", "एक चुनें, या नीचे अपना संदेश लिख दें 👇"))
+            else botSay(tr("Choose what matches your problem:", "जो आपकी समस्या से मेल खाए वह चुनें:"))
+            val items = SupportCatalog.forTopic(t.code).map { p -> p.text to { onPreset(p) } } +
+                (tr("⬅️  Back to topics", "⬅️  वापस विषयों पर") to { level = 0; showTopics() })
+            lastPanel = { showReplies(items) }; showReplies(items)
+        }
+    }
+
+    private fun onPreset(p: Preset) {
+        showReplies(emptyList())
+        userSay(p.text)
+        lifecycleScope.launch {
+            if (p.needsOrder && recentOrders.isNotEmpty()) {
+                botSay(tr("Which order is this about?", "यह किस ऑर्डर के बारे में है?"))
+                val items = recentOrders.map { code -> "🧾 $code" to { confirm(Pending(p.topic, p.en, code, p.tip)) } } +
+                    (tr("Not about a specific order", "किसी खास ऑर्डर के बारे में नहीं") to { confirm(Pending(p.topic, p.en, null, p.tip)) })
+                showReplies(items)
+            } else confirm(Pending(p.topic, p.en, null, p.tip))
+        }
+    }
+
+    private fun confirm(pd: Pending) {
+        showReplies(emptyList())
+        lifecycleScope.launch {
+            if (pd.orderCode != null) userSay("🧾 ${pd.orderCode}")
+            val tip = pd.tip?.let { "💡 $it\n\n" } ?: ""
+            botSay(tip + tr("Shall I send this to our team?", "क्या मैं इसे हमारी टीम को भेज दूँ?"))
+            showReplies(listOf(
+                tr("📨  Yes, send to team", "📨  हाँ, टीम को भेजें") to { send(pd) },
+                tr("↩️  No, choose another", "↩️  नहीं, कुछ और चुनें") to { level = 0; showTopics() }
+            ), primaryFirst = true)
+        }
+    }
+
+    private fun send(pd: Pending) {
+        if (sending) return
+        sending = true
+        showReplies(emptyList())
+        lifecycleScope.launch {
+            val ld = com.mohallamart.app.util.Loading.show(this@SupportActivity, tr("Sending…", "भेज रहे हैं…"))
+            val r = try { apiCall { Net.api.sendSupport(SupportIn(pd.category, pd.orderCode, pd.message)) } } finally { ld.dismiss(); sending = false }
+            r.onSuccess {
+                botSay(tr("✅ Done! Your message is saved and sent to our team. We will look into it and get back to you soon.",
+                    "✅ हो गया! आपका संदेश सेव होकर हमारी टीम को पहुँच गया। हम जल्द देखकर आपसे संपर्क करेंगे।"))
+                showReplies(listOf(
+                    tr("💬  Another problem", "💬  कोई और समस्या") to { showTopics() },
+                    tr("📧  Email us too", "📧  ईमेल भी करें") to { openMail() }
+                ))
+            }.onFailure {
+                botSay("⚠️ " + it.userMessage())
+                showReplies(listOf(
+                    tr("🔁  Try again", "🔁  फिर कोशिश करें") to { send(pd) },
+                    tr("📧  Email instead", "📧  ईमेल करें") to { openMail() }
+                ), primaryFirst = true)
             }
         }
     }
 
-    private fun send() {
+    // ---------------- khud likhna ----------------
+    private fun suggestFor(text: String) {
         if (sending) return
-        val msg = b.etMsg.text.toString().trim()
-        val code = b.etOrder.text.toString().trim().uppercase().ifEmpty { null }
-        b.tilMsg.error = null
-        if (msg.length < 5) { b.tilMsg.error = tr("Please write at least a few words", "कृपया कुछ शब्द ज़रूर लिखें"); return }
-        sending = true
-        b.btnSend.isEnabled = false
-        val ld = Loading.show(this, tr("Sending…", "भेज रहे हैं…"))
-        lifecycleScope.launch {
-            val r = apiCall { Net.api.sendSupport(SupportIn(category, code, msg)) }
-            ld.dismiss()
-            sending = false
-            b.btnSend.isEnabled = true
-            r.onSuccess {
-                b.etMsg.setText(""); b.etOrder.setText("")
-                toggleForm(false)
-                MmDialog.show(this@SupportActivity, "✅", tr("Message sent", "संदेश भेज दिया"),
-                    tr("We have saved your message and our team will look into it.", "हमने आपका संदेश सेव कर लिया है, हमारी टीम उसे देखेगी।"),
-                    tr("OK", "ठीक है"))
-                loadHistory()
-            }.onFailure { fail(it) }
-        }
+        val t = text.trim()
+        if (t.length < 3) { if (showingSuggestions) { showingSuggestions = false; lastPanel?.invoke() }; return }
+        val m = SupportCatalog.match(t)
+        if (m.isEmpty()) { if (showingSuggestions) { showingSuggestions = false; lastPanel?.invoke() }; return }
+        showingSuggestions = true
+        showReplies(m.map { p -> "💡 ${p.text}" to { b.etInput.setText(""); onPreset(p) } })
     }
 
-    private fun loadHistory() {
-        lifecycleScope.launch {
-            apiCall { Net.api.mySupport() }.onSuccess { list -> renderHistory(list) }
-        }
+    private fun onTyped() {
+        val txt = b.etInput.text.toString().trim()
+        if (sending) return
+        if (txt.length < 5) { toast(tr("Please write at least 5 characters", "कृपया कम से कम 5 अक्षर लिखें")); return }
+        b.etInput.setText("")
+        val best = SupportCatalog.match(txt, 1).firstOrNull()?.takeIf { SupportCatalog.score(txt, it) >= 2 }
+        val code = Regex("ORD-\\d{3,10}", RegexOption.IGNORE_CASE).find(txt)?.value?.uppercase()
+        showReplies(emptyList())
+        userSay(txt)
+        confirm(Pending(best?.topic ?: "OTHER", txt, code, best?.tip))
     }
 
-    private fun renderHistory(list: List<SupportMsg>) {
-        b.history.removeAllViews()
-        b.tvHistory.show(list.isNotEmpty())
-        val inf = LayoutInflater.from(this)
-        list.forEach { m ->
-            val v = ItemInfoSectionBinding.inflate(inf, b.history, false)
-            val icon = when (m.category) { "PAYMENT" -> "💳"; "ORDER" -> "🛍️"; else -> "💬" }
-            v.tvIcon.text = icon
-            val topic = when (m.category) { "PAYMENT" -> tr("Payment", "पेमेंट"); "ORDER" -> tr("Order", "ऑर्डर"); else -> tr("Other", "अन्य") }
-            val state = if (m.status == "DONE") tr("✅ Resolved", "✅ हल हुआ") else tr("⏳ Open", "⏳ खुला")
-            v.tvTitle.text = "$topic • $state"
-            v.tvBody.text = (m.orderCode?.let { "#$it\n" } ?: "") + m.message + "\n" + m.createdAt.prettyTime()
-            b.history.addView(v.root)
-        }
-    }
-
-    /** mailto khole; koi mail app na ho to address copy kar do. */
+    /** mailto khole; mail app na ho to address copy. */
     private fun openMail() {
-        val subject = tr("MohallaMart support", "मोहल्लामार्ट सहायता")
         val i = Intent(Intent.ACTION_SENDTO).apply {
             data = Uri.parse("mailto:")
             putExtra(Intent.EXTRA_EMAIL, arrayOf(mail()))
-            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_SUBJECT, tr("MohallaMart support", "मोहल्लामार्ट सहायता"))
             putExtra(Intent.EXTRA_TEXT, "\n\n—\n${Net.prefs.userName} (${Net.prefs.userEmail})")
         }
         try { startActivity(i) } catch (e: Exception) {
             (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("email", mail()))
             toast(tr("No mail app found. Email address copied.", "कोई मेल ऐप नहीं मिला। ईमेल पता कॉपी हो गया।"))
+        }
+    }
+
+    // ---------------- adapter ----------------
+    private sealed class Msg {
+        class Bot(val text: String) : Msg()
+        class User(val text: String) : Msg()
+        class Note(val text: String) : Msg()
+    }
+
+    private class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        private val items = mutableListOf<Msg>()
+        private var lastAnimated = -1
+
+        fun add(m: Msg) { items.add(m); notifyItemInserted(items.size - 1) }
+        override fun getItemCount() = items.size
+        override fun getItemViewType(p: Int) = when (items[p]) { is Msg.Bot -> 0; is Msg.User -> 1; is Msg.Note -> 2 }
+
+        class VH(v: View, val tv: TextView) : RecyclerView.ViewHolder(v)
+
+        override fun onCreateViewHolder(parent: ViewGroup, t: Int): RecyclerView.ViewHolder {
+            val inf = LayoutInflater.from(parent.context)
+            return when (t) {
+                0 -> ItemChatBotBinding.inflate(inf, parent, false).let { VH(it.root, it.tvMsg) }
+                1 -> ItemChatUserBinding.inflate(inf, parent, false).let { VH(it.root, it.tvMsg) }
+                else -> ItemChatNoteBinding.inflate(inf, parent, false).let { VH(it.root, it.tvMsg) }
+            }
+        }
+
+        override fun onBindViewHolder(h: RecyclerView.ViewHolder, p: Int) {
+            val vh = h as VH
+            vh.tv.text = when (val m = items[p]) { is Msg.Bot -> m.text; is Msg.User -> m.text; is Msg.Note -> m.text }
+            if (p > lastAnimated) {   // nayi bubble: neeche se slide + fade
+                lastAnimated = p
+                vh.itemView.alpha = 0f
+                vh.itemView.translationY = 40f
+                vh.itemView.animate().alpha(1f).translationY(0f).setDuration(260).start()
+            } else { vh.itemView.alpha = 1f; vh.itemView.translationY = 0f }
         }
     }
 }

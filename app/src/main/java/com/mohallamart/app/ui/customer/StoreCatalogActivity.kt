@@ -36,6 +36,10 @@ class StoreCatalogActivity : BaseActivity() {
     private var category: String? = null
     private var query = ""
     private var searchJob: Job? = null
+    private var fav = false
+    private val voice = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
+        com.mohallamart.app.util.VoiceSearch.apply(b.etSearch, r)
+    }
     private val adapter by lazy { ProductUi.adapter(this, showShop = false) { isOpen } }
     private val skeleton by lazy { skeletonGrid(6) }
     private val cartListener: () -> Unit = { updateCartBar() }
@@ -53,6 +57,14 @@ class StoreCatalogActivity : BaseActivity() {
 
         b.rv.layoutManager = GridLayoutManager(this, 2)
         b.rv.adapter = adapter
+        com.mohallamart.app.util.VoiceSearch.attach(b.etSearch) { voice.launch(it) }
+        b.tvFav.setOnClickListener { toggleFav() }
+        renderFav()
+        b.tvInfo.setOnClickListener {
+            startActivity(Intent(this, ReviewsActivity::class.java)
+                .putExtra(ReviewsActivity.EXTRA_STORE_ID, storeId)
+                .putExtra(ReviewsActivity.EXTRA_STORE_NAME, intent.getStringExtra(EXTRA_STORE_NAME)))
+        }
         b.catBox.setupCategoryTiles { cat -> category = cat; load() }
         b.etSearch.doAfterTextChanged { t ->
             searchJob?.cancel()
@@ -84,6 +96,20 @@ class StoreCatalogActivity : BaseActivity() {
         if (n > 0) b.tvCartInfo.text = "🛒 $n " + tr("item(s)", "सामान") + " • ${rupee(Cart.subtotal())}"
     }
 
+    private fun renderFav() {
+        b.tvFav.text = if (fav) "❤️ " + tr("Favourite shop", "पसंदीदा दुकान") else "🤍 " + tr("Add to favourites", "पसंदीदा में जोड़ें")
+    }
+
+    private fun toggleFav() {
+        val want = !fav
+        fav = want; renderFav()
+        b.tvFav.animate().scaleX(1.15f).scaleY(1.15f).setDuration(120).withEndAction { b.tvFav.animate().scaleX(1f).scaleY(1f).setDuration(160).start() }.start()
+        lifecycleScope.launch {
+            val r = apiCall { if (want) Net.api.addFavorite(storeId) else Net.api.removeFavorite(storeId) }
+            r.onFailure { fav = !want; renderFav(); fail(it) }
+        }
+    }
+
     private fun load() {
         if (adapter.items.isEmpty()) b.rv.adapter = skeleton
         b.tvEmpty.show(false)
@@ -96,7 +122,13 @@ class StoreCatalogActivity : BaseActivity() {
                 var info = "${if (isOpen) tr("🟢 Open", "🟢 खुली") else tr("🔴 Closed", "🔴 बंद")} • ${kmText(s.distanceKm)} • " +
                     tr("Delivery", "डिलीवरी") + " ${rupee(s.deliveryCharge ?: 0)}"
                 if (s.minOrderAmount > 0) info += " • " + tr("Min", "न्यूनतम") + " ${rupee(s.minOrderAmount)}"
+                info += if ((s.ratingCount ?: 0) > 0) " • ⭐ ${"%.1f".format(java.util.Locale.US, s.ratingAvg ?: 0.0)} (${s.ratingCount}) ›"
+                        else " • " + tr("No reviews yet", "अभी कोई रिव्यू नहीं")
+                if (s.etaMin != null && isOpen) info += " • 🕒 ~${s.etaMin} " + tr("min", "मिनट")
+                if (s.closesAt != null && isOpen) info += " • " + tr("closes ${s.closesAt}", "${s.closesAt} बंद")
                 b.tvInfo.text = info
+                fav = s.isFav == true
+                renderFav()
                 adapter.items = c.products
                 b.rv.scheduleLayoutAnimation()
                 b.tvEmpty.emptyState("🔍", tr("This item wasn't found in this shop.", "यह सामान इस दुकान में नहीं मिला।"))

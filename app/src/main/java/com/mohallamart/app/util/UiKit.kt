@@ -20,7 +20,6 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.mohallamart.app.R
-import com.mohallamart.app.databinding.DialogLoadingBinding
 import com.mohallamart.app.databinding.ItemSkeletonGridBinding
 import com.mohallamart.app.databinding.ItemSkeletonRowBinding
 
@@ -67,27 +66,21 @@ fun skeletonRow(count: Int = 4): RecyclerView.Adapter<*> =
 
 // ---------------- branded loading popup ----------------
 object Loading {
-    /** Ghoomta ring + dhadakta logo + "..." wala popup. Kaam khatam hone par .dismiss() karo. */
-    fun show(ctx: Context, text: String): Dialog {
-        val v = DialogLoadingBinding.inflate(LayoutInflater.from(ctx))
-        v.tvLoadingText.text = text.trimEnd('…', '.', ' ')
+    /** Sirf app icon + uske charo taraf ghoomta ring (koi box nahi). Kaam khatam hone par .dismiss() karo. */
+    fun show(ctx: Context, text: String = ""): Dialog {
+        val loader = MmLoader(ctx, null, 110)
+        loader.contentDescription = text
         val d = Dialog(ctx)
         d.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        d.setContentView(v.root)
+        d.setContentView(loader)
         d.setCancelable(false)
-        d.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        val pulse = ObjectAnimator.ofPropertyValuesHolder(
-            v.logoWrap,
-            PropertyValuesHolder.ofFloat("scaleX", 0.9f, 1.08f),
-            PropertyValuesHolder.ofFloat("scaleY", 0.9f, 1.08f)
-        ).apply { duration = 700; repeatMode = ObjectAnimator.REVERSE; repeatCount = ObjectAnimator.INFINITE }
-        val dots = ValueAnimator.ofInt(0, 3).apply {
-            duration = 1200; repeatCount = ValueAnimator.INFINITE
-            addUpdateListener { v.tvDots.text = ".".repeat(it.animatedValue as Int) }
+        d.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.5f)
+            setLayout(ctx.dp(110), ctx.dp(110))
         }
-        d.setOnDismissListener { pulse.cancel(); dots.cancel() }
         try { d.show() } catch (e: Exception) { return d }
-        pulse.start(); dots.start()
         return d
     }
 }

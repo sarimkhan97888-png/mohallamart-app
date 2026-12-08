@@ -76,6 +76,15 @@ data class StoreInfo(
     @SerializedName("distance_km") val distanceKm: Double?,
     @SerializedName("delivery_charge") val deliveryCharge: Int?,
     val deliverable: Boolean?,
+    @SerializedName("rating_avg") val ratingAvg: Double? = null,
+    @SerializedName("rating_count") val ratingCount: Int? = null,
+    @SerializedName("eta_min") val etaMin: Int? = null,
+    @SerializedName("is_fav") val isFav: Boolean? = null,
+    @SerializedName("opens_at") val opensAt: String? = null,
+    @SerializedName("closes_at") val closesAt: String? = null,
+    @SerializedName("prep_minutes") val prepMinutes: Int? = null,
+    val suspended: Boolean? = null,
+    @SerializedName("suspended_reason") val suspendedReason: String? = null,
     // sirf admin detail me
     @SerializedName("owner_name") val ownerName: String?,
     @SerializedName("owner_email") val ownerEmail: String?,
@@ -109,7 +118,11 @@ data class StoreUpdateIn(
     @SerializedName("min_order_amount") val minOrderAmount: Int? = null,
     @SerializedName("cod_enabled") val codEnabled: Boolean? = null,
     @SerializedName("online_qr_enabled") val onlineQrEnabled: Boolean? = null,
-    @SerializedName("is_open") val isOpen: Boolean? = null
+    @SerializedName("is_open") val isOpen: Boolean? = null,
+    @SerializedName("opens_at") val opensAt: String? = null,
+    @SerializedName("closes_at") val closesAt: String? = null,
+    @SerializedName("clear_hours") val clearHours: Boolean? = null,
+    @SerializedName("prep_minutes") val prepMinutes: Int? = null
 )
 
 // ===== products =====
@@ -124,8 +137,19 @@ data class ProductItem(
     @SerializedName("image_url") val imageUrl: String?,
     @SerializedName("store_id") val storeId: Long,
     @SerializedName("shop_name") val shopName: String?,
-    @SerializedName("distance_km") val distanceKm: Double?
+    @SerializedName("distance_km") val distanceKm: Double?,
+    @SerializedName("stock_qty") val stockQty: Int? = null,
+    @SerializedName("bulk_qty") val bulkQty: Int? = null,
+    @SerializedName("bulk_price") val bulkPrice: Int? = null
 )
+
+/** Bulk offer lagakar line ki asli keemat (server jaisa hi hisaab). */
+fun linePrice(price: Int, qty: Int, bulkQty: Int?, bulkPrice: Int?): Int =
+    if (bulkQty != null && bulkPrice != null && bulkQty >= 2 && bulkPrice < bulkQty * price)
+        (qty / bulkQty) * bulkPrice + (qty % bulkQty) * price
+    else price * qty
+
+fun ProductItem.lineTotal(qty: Int) = linePrice(price, qty, bulkQty, bulkPrice)
 
 data class CatalogResponse(val store: StoreInfo, val categories: List<String>, val products: List<ProductItem>)
 
@@ -138,8 +162,12 @@ data class QuoteResponse(
     @SerializedName("max_delivery_km") val maxDeliveryKm: Double,
     @SerializedName("min_order_amount") val minOrderAmount: Int,
     @SerializedName("cod_enabled") val codEnabled: Boolean,
-    @SerializedName("online_qr_enabled") val onlineQrEnabled: Boolean
+    @SerializedName("online_qr_enabled") val onlineQrEnabled: Boolean,
+    @SerializedName("eta_min") val etaMin: Int? = null,
+    val khata: KhataQuote? = null
 )
+
+data class KhataQuote(val has: Boolean, val balance: Int)
 
 // ===== orders =====
 data class CartItemIn(@SerializedName("inventory_id") val inventoryId: Long, val qty: Int)
@@ -147,7 +175,8 @@ data class CartItemIn(@SerializedName("inventory_id") val inventoryId: Long, val
 data class OrderIn(
     @SerializedName("store_id") val storeId: Long,
     val items: List<CartItemIn>,
-    @SerializedName("payment_pref") val paymentPref: String?   // COD | UPI | null
+    @SerializedName("payment_pref") val paymentPref: String?,   // COD | UPI | KHATA | null
+    val note: String? = null
 )
 
 data class OrderItem(
@@ -182,7 +211,9 @@ data class Order(
     @SerializedName("customer_address") val customerAddress: String?,
     @SerializedName("created_at") val createdAt: String?,
     @SerializedName("shop_name") val shopName: String?,
-    @SerializedName("store_phone") val storePhone: String?
+    @SerializedName("store_phone") val storePhone: String?,
+    @SerializedName("my_rating") val myRating: Int? = null,
+    val note: String? = null
 )
 
 data class ReorderItem(
@@ -196,7 +227,10 @@ data class ReorderItem(
     @SerializedName("image_url") val imageUrl: String?,
     @SerializedName("store_id") val storeId: Long,
     @SerializedName("shop_name") val shopName: String?,
-    val qty: Int
+    val qty: Int,
+    @SerializedName("bulk_qty") val bulkQty: Int? = null,
+    @SerializedName("bulk_price") val bulkPrice: Int? = null,
+    @SerializedName("stock_qty") val stockQty: Int? = null
 )
 
 data class ReorderResponse(
@@ -208,7 +242,7 @@ data class ReorderResponse(
 data class CancelIn(val reason: String)
 data class RejectIn(val reason: String)   // Out of stock | Shop closing | Too far
 data class DeliverIn(
-    @SerializedName("collected_via") val collectedVia: String,   // CASH | UPI
+    @SerializedName("collected_via") val collectedVia: String,   // CASH | UPI | KHATA
     @SerializedName("utr_number") val utrNumber: String?
 )
 
@@ -297,12 +331,21 @@ data class InventoryItem(
     val price: Int,
     @SerializedName("in_stock") val inStock: Boolean,
     @SerializedName("image_url") val imageUrl: String?,
-    val barcode: String?
+    val barcode: String?,
+    @SerializedName("stock_qty") val stockQty: Int? = null,
+    @SerializedName("low_stock") val lowStock: Boolean? = null,
+    @SerializedName("bulk_qty") val bulkQty: Int? = null,
+    @SerializedName("bulk_price") val bulkPrice: Int? = null
 )
 
 data class InventoryPatchIn(
     @SerializedName("custom_price") val customPrice: Int? = null,
-    @SerializedName("in_stock") val inStock: Boolean? = null
+    @SerializedName("in_stock") val inStock: Boolean? = null,
+    @SerializedName("stock_qty") val stockQty: Int? = null,
+    @SerializedName("clear_stock") val clearStock: Boolean? = null,
+    @SerializedName("bulk_qty") val bulkQty: Int? = null,
+    @SerializedName("bulk_price") val bulkPrice: Int? = null,
+    @SerializedName("clear_bulk") val clearBulk: Boolean? = null
 )
 
 // ===== admin (app ke andar) =====
@@ -340,7 +383,9 @@ data class AdminStoreRow(
     @SerializedName("owner_email") val ownerEmail: String?,
     @SerializedName("product_count") val productCount: Int,
     @SerializedName("out_of_stock") val outOfStock: Int,
-    @SerializedName("order_count") val orderCount: Int
+    @SerializedName("order_count") val orderCount: Int,
+    val suspended: Boolean? = null,
+    @SerializedName("suspended_reason") val suspendedReason: String? = null
 )
 
 data class OrderStat(
@@ -364,7 +409,11 @@ data class AdminUserRow(
     @SerializedName("created_at") val createdAt: String?,
     @SerializedName("order_count") val orderCount: Int,
     @SerializedName("store_status") val storeStatus: String?,
-    @SerializedName("shop_name") val shopName: String?
+    @SerializedName("shop_name") val shopName: String?,
+    val blocked: Boolean? = null,
+    @SerializedName("blocked_reason") val blockedReason: String? = null,
+    @SerializedName("store_id") val storeId: Long? = null,
+    @SerializedName("store_suspended") val storeSuspended: Boolean? = null
 )
 
 data class AdminOrderRow(
@@ -380,3 +429,78 @@ data class AdminOrderRow(
 )
 
 data class AdminRejectIn(val reason: String)
+
+// ===== v2.4: reviews, daily accounts, block =====
+data class ReviewIn(val rating: Int, val comment: String? = null)
+data class ReviewRow(
+    val rating: Int,
+    val comment: String?,
+    @SerializedName("created_at") val createdAt: String?,
+    @SerializedName("user_name") val userName: String?
+)
+data class ReviewsResponse(
+    @SerializedName("rating_avg") val ratingAvg: Double?,
+    @SerializedName("rating_count") val ratingCount: Int,
+    val distribution: List<Int>,
+    val reviews: List<ReviewRow>
+)
+data class BlockIn(val reason: String? = null)
+
+data class SummaryTotals(
+    val orders: Int, val sales: Long,
+    @SerializedName("items_sales") val itemsSales: Long,
+    val delivery: Long, val cash: Long, val upi: Long,
+    @SerializedName("cash_orders") val cashOrders: Int,
+    @SerializedName("upi_orders") val upiOrders: Int,
+    val khata: Long = 0,
+    @SerializedName("khata_orders") val khataOrders: Int = 0
+)
+data class TopProduct(val name: String?, val qty: Int, val amount: Long)
+data class DayRow(val day: String, val orders: Int, val sales: Long)
+data class LowStockRow(
+    @SerializedName("inventory_id") val inventoryId: Long,
+    val name: String, val unit: String?,
+    @SerializedName("stock_qty") val stockQty: Int
+)
+data class StoreSummary(
+    val days: Int,
+    val totals: SummaryTotals,
+    val cancelled: Int,
+    @SerializedName("active_orders") val activeOrders: Int,
+    @SerializedName("top_products") val topProducts: List<TopProduct>,
+    val daily: List<DayRow>,
+    @SerializedName("low_stock") val lowStock: List<LowStockRow>,
+    @SerializedName("low_stock_at") val lowStockAt: Int,
+    @SerializedName("rating_avg") val ratingAvg: Double?,
+    @SerializedName("rating_count") val ratingCount: Int,
+    @SerializedName("khata_pending") val khataPending: Long = 0
+)
+
+// ===== khata book =====
+data class KhataAddIn(val phone: String)
+data class KhataEntryIn(val kind: String, val amount: Int, val note: String? = null)   // CREDIT | PAYMENT
+data class KhataAccount(
+    val id: Long,
+    @SerializedName("user_id") val userId: Long?,
+    val name: String?,
+    val phone: String?,
+    val balance: Int,
+    @SerializedName("last_at") val lastAt: String? = null,
+    val created: Boolean? = null
+)
+data class KhataList(val accounts: List<KhataAccount>, @SerializedName("total_due") val totalDue: Int)
+data class KhataEntry(
+    val id: Long, val kind: String, val amount: Int, val note: String?,
+    @SerializedName("order_id") val orderId: Long? = null,
+    @SerializedName("created_at") val createdAt: String?
+)
+data class KhataDetail(val account: KhataAccount, val entries: List<KhataEntry>)
+data class KhataBalance(val ok: Boolean? = null, val balance: Int = 0)
+data class MyKhata(
+    val id: Long,
+    @SerializedName("store_id") val storeId: Long,
+    @SerializedName("shop_name") val shopName: String?,
+    @SerializedName("store_phone") val storePhone: String?,
+    val balance: Int
+)
+data class MyKhataDetail(val account: MyKhata, val entries: List<KhataEntry>)

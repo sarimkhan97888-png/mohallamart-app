@@ -1,6 +1,7 @@
 package com.mohallamart.app.ui.store
 
 import com.mohallamart.app.ui.HelpRows
+import com.mohallamart.app.ui.Row
 import com.mohallamart.app.util.Notifs
 import androidx.core.app.NotificationManagerCompat
 import android.provider.Settings
@@ -48,6 +49,18 @@ class StoreProfileFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         HelpRows.render(b.helpBox)
+        HelpRows.renderRows(b.toolsBox, listOf(
+            Row("📒", tr("Khata Book", "खाता-बुक"), tr("Customers' credit (udhaar) & payments", "ग्राहकों का उधार और भुगतान")) {
+                startActivity(Intent(requireContext(), StoreKhataActivity::class.java)) },
+            Row("📊", tr("Daily accounts", "रोज़ का हिसाब"), tr("Sales, cash vs online vs khata, top items", "बिक्री, कैश / ऑनलाइन / खाता, टॉप सामान")) {
+                startActivity(Intent(requireContext(), StoreSummaryActivity::class.java)) },
+            Row("🕘", tr("Shop timing & delivery time", "दुकान का समय और डिलीवरी समय"), tr("Auto open/close, preparation time", "अपने-आप खुलना/बंद होना, तैयारी का समय")) {
+                ShopHoursDialog.show(requireContext()) },
+            Row("⭐", tr("My reviews", "मेरे रिव्यू"), tr("What customers say about your shop", "ग्राहक आपकी दुकान के बारे में क्या कहते हैं")) {
+                StoreSession.store?.let { st -> startActivity(Intent(requireContext(), com.mohallamart.app.ui.customer.ReviewsActivity::class.java)
+                    .putExtra(com.mohallamart.app.ui.customer.ReviewsActivity.EXTRA_STORE_ID, st.id)
+                    .putExtra(com.mohallamart.app.ui.customer.ReviewsActivity.EXTRA_STORE_NAME, st.shopName)) } }
+        ))
         val s = StoreSession.store ?: return
         b.tvStoreHead.text = "${s.shopName}  ✅"
         b.etPhone.setText(s.phone ?: "")

@@ -40,7 +40,22 @@ interface ApiService {
     @POST("api/orders/{id}/cancel") suspend fun cancelOrder(@Path("id") id: Long, @Body body: CancelIn): Order
     @GET("api/orders/{id}/reorder") suspend fun reorder(@Path("id") id: Long): ReorderResponse
 
+    @POST("api/orders/{id}/review") suspend fun reviewOrder(@Path("id") id: Long, @Body body: ReviewIn): OkResponse
+    @GET("api/stores/{id}/reviews") suspend fun storeReviews(@Path("id") id: Long): ReviewsResponse
+    @GET("api/store/summary") suspend fun storeSummary(@Query("days") days: Int): StoreSummary
+
+    @GET("api/favorites") suspend fun favorites(): List<Long>
+    @POST("api/favorites/{id}") suspend fun addFavorite(@Path("id") id: Long): OkResponse
+    @DELETE("api/favorites/{id}") suspend fun removeFavorite(@Path("id") id: Long): OkResponse
+    @GET("api/khata") suspend fun myKhatas(): List<MyKhata>
+    @GET("api/khata/{id}") suspend fun myKhataDetail(@Path("id") id: Long): MyKhataDetail
+
     // ---- store owner ----
+    @POST("api/store/khata") suspend fun khataAdd(@Body body: KhataAddIn): KhataAccount
+    @GET("api/store/khata") suspend fun khataList(): KhataList
+    @GET("api/store/khata/{id}") suspend fun khataDetail(@Path("id") id: Long): KhataDetail
+    @POST("api/store/khata/{id}/entry") suspend fun khataEntry(@Path("id") id: Long, @Body body: KhataEntryIn): KhataBalance
+    @DELETE("api/store/khata/{id}") suspend fun khataRemove(@Path("id") id: Long): OkResponse
     @POST("api/store/apply") suspend fun applyStore(@Body body: StoreApplyIn): StoreInfo
     @GET("api/store/me") suspend fun myStore(): StoreInfo
     @PATCH("api/store/me") suspend fun updateStore(@Body body: StoreUpdateIn): StoreInfo
@@ -71,5 +86,9 @@ interface ApiService {
     @POST("api/admin/stores/{id}/approve") suspend fun adminApprove(@Path("id") id: Long): OkResponse
     @POST("api/admin/stores/{id}/reject") suspend fun adminReject(@Path("id") id: Long, @Body body: AdminRejectIn): OkResponse
     @GET("api/admin/users") suspend fun adminUsers(): List<AdminUserRow>
+    @POST("api/admin/users/{id}/block") suspend fun adminBlockUser(@Path("id") id: Long, @Body body: BlockIn): OkResponse
+    @POST("api/admin/users/{id}/unblock") suspend fun adminUnblockUser(@Path("id") id: Long): OkResponse
+    @POST("api/admin/stores/{id}/suspend") suspend fun adminSuspendStore(@Path("id") id: Long, @Body body: BlockIn): OkResponse
+    @POST("api/admin/stores/{id}/unsuspend") suspend fun adminUnsuspendStore(@Path("id") id: Long): OkResponse
     @GET("api/admin/orders") suspend fun adminOrders(): List<AdminOrderRow>
 }

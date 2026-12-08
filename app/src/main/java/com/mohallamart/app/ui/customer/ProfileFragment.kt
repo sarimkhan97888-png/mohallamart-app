@@ -18,6 +18,7 @@ import com.mohallamart.app.data.userMessage
 import com.mohallamart.app.databinding.FragmentProfileBinding
 import com.mohallamart.app.fcm.OrderWatcherService
 import com.mohallamart.app.ui.HelpRows
+import com.mohallamart.app.ui.admin.AdminPanelActivity
 import com.mohallamart.app.ui.LoginActivity
 import com.mohallamart.app.util.MmDialog
 import com.mohallamart.app.ui.store.StoreApplyActivity
@@ -45,6 +46,11 @@ class ProfileFragment : Fragment() {
         b.tvStoreTitle.text = "🏪  " + tr("Shopkeeper", "दुकानदार")
         b.tvRowLogout.text = tr("Logout", "लॉग आउट")
         HelpRows.render(b.helpBox)
+        HelpRows.renderRows(b.toolsBox, listOf(
+            com.mohallamart.app.ui.Row("📒", tr("My Khata", "मेरा खाता"), tr("Credit (udhaar) at shops that added you", "जिन दुकानों ने आपको जोड़ा, वहाँ का उधार")) {
+                startActivity(android.content.Intent(requireContext(), MyKhataActivity::class.java)) }
+        ))
+        b.btnAdminPanel.setOnClickListener { startActivity(Intent(requireContext(), AdminPanelActivity::class.java)) }
         b.btnEditAddress.setOnClickListener {
             startActivity(Intent(requireContext(), ProfileSetupActivity::class.java)
                 .putExtra(ProfileSetupActivity.EXTRA_EDIT, true))
@@ -80,8 +86,21 @@ class ProfileFragment : Fragment() {
         }
     }
 
+    private fun showAdmin() {
+        if (_b == null) return
+        val on = Net.prefs.isAdmin
+        b.adminCard.show(on)
+        if (on) {
+            b.tvAdminTitle.text = "🛡️  " + tr("Admin", "एडमिन")
+            b.tvAdminSub.text = tr("Approve or reject shops, see users, shops, orders and support messages.",
+                "दुकानें मंज़ूर या अस्वीकार करें, उपयोगकर्ता, दुकानें, ऑर्डर और सहायता संदेश देखें।")
+            b.btnAdminPanel.text = tr("🛡️  Open Admin Panel", "🛡️  एडमिन पैनल खोलें")
+        }
+    }
+
     private fun render() {
         if (_b == null) return
+        showAdmin()
         val p = Net.prefs
         b.ivPhoto.loadCircle(p.userPhoto.ifEmpty { null })
         b.tvName.text = p.userName

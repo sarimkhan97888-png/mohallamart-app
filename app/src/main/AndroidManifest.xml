@@ -58,12 +58,17 @@
         <activity android:name=".ui.customer.StoreCatalogActivity" android:exported="false" />
         <activity android:name=".ui.customer.CartActivity" android:exported="false" />
         <activity android:name=".ui.customer.OrderTrackingActivity" android:exported="false" />
+        <activity android:name=".ui.customer.ReviewsActivity" android:exported="false" />
+        <activity android:name=".ui.customer.MyKhataActivity" android:exported="false" />
+        <activity android:name=".ui.store.StoreKhataActivity" android:exported="false" />
+        <activity android:name=".ui.store.StoreSummaryActivity" android:exported="false" />
 
         <activity android:name=".ui.SupportActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ui.InfoActivity" android:exported="false" />
 
         <!-- Admin (sirf ADMIN_EMAILS) -->
         <activity android:name=".ui.admin.AdminStoreDetailActivity" android:exported="false" />
+        <activity android:name=".ui.admin.AdminPanelActivity" android:exported="false" />
 
         <!-- Store owner -->
         <activity

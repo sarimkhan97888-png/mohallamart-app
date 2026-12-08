@@ -9,11 +9,11 @@ import com.mohallamart.app.databinding.ItemProfileRowBinding
 import com.mohallamart.app.util.tr
 
 /** Profile ke "Help" rows: Support, Privacy, Rules, About. Customer aur shopkeeper dono profile me same. */
+data class Row(val icon: String, val title: String, val sub: String, val go: () -> Unit)
+
 object HelpRows {
     fun render(box: LinearLayout) {
         val ctx = box.context
-        box.removeAllViews()
-        data class Row(val icon: String, val title: String, val sub: String, val go: () -> Unit)
         val rows = listOf(
             Row("💬", tr("Support", "सहायता"), tr("Order or payment problem? Tell us", "ऑर्डर या पेमेंट की दिक्कत? हमें बताएँ")) {
                 ctx.startActivity(Intent(ctx, SupportActivity::class.java))
@@ -22,6 +22,13 @@ object HelpRows {
             Row("📜", tr("App Rules", "ऐप के नियम"), tr("Rules for customers and shopkeepers", "ग्राहकों और दुकानदारों के नियम")) { info(ctx, InfoActivity.RULES) },
             Row("ℹ️", tr("About MohallaMart", "मोहल्लामार्ट के बारे में"), tr("What this app is for", "यह ऐप किस काम के लिए है")) { info(ctx, InfoActivity.ABOUT) }
         )
+        renderRows(box, rows)
+    }
+
+    /** Koi bhi rows (icon + title + sub) ek card me, ek-ek karke animate hote hue. */
+    fun renderRows(box: LinearLayout, rows: List<Row>) {
+        val ctx = box.context
+        box.removeAllViews()
         val inf = LayoutInflater.from(ctx)
         rows.forEachIndexed { i, r ->
             val v = ItemProfileRowBinding.inflate(inf, box, false)

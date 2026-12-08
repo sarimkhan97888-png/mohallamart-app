@@ -105,3 +105,26 @@ The `support_messages` table and `pg_trgm` extension are created automatically a
 **App**: Support / Privacy / Rules / About screens (Profile), photo + brand in all order screens, Cash/UPI selector on the delivery screen,
 themed popups (`MmDialog`), real loading dialog, edible-oil category icon, related-item search, barcode auto-fill with photo + name suggestions,
 approval watcher (popup + notification when the shop is approved).
+
+## v2.2 — Admin panel, chat Support, loader, barcode engine
+
+**Admin** — admins ab database (`admins` table) me save hote hain. Built-in + `ADMIN_EMAILS` startup par table me seed ho jate hain.
+Profile me admin ko "Open Admin Panel" button dikhta hai. Admin add/remove: `POST /api/admin/admins {"email": ...}`, `DELETE /api/admin/admins/{email}`.
+
+**Support** — chat jaisa: topic -> 36 taiyaar messages (EN/HI) -> team ko. Khud likhne par milta-julta message dhoondh leta hai. Neeche email line.
+Admin tab me "Support" list. Categories: ORDER, PAYMENT, DELIVERY, PRODUCT, ACCOUNT, SHOP, OTHER (table ka CHECK apne aap update hota hai).
+
+**Barcode** — `backend/providers.py`: 9 APIs ek saath (Open Food/Beauty/Products Facts, UPCitemdb, Barcode Lookup, Go-UPC, EAN-Search,
+UPCdatabase, Spoonacular) -> naam na mile to Gemini + Google Search -> photo na mile to Serper / Google CSE / Brave se web image.
+Photo download hokar chhoti JPEG banke apne server (`/img/N`) par save hoti hai (Pillow). Dobara scan par database se turant.
+
+Keys: Render Environment variables me, ya `backend/api_keys.env` (template: `api_keys.env.example`), ya Render > Secret Files > `api_keys.env`.
+**`api_keys.env` ko GitHub par commit mat karo** (.gitignore me hai).
+Test: admin login karke `GET /api/admin/barcode-test?code=8901058000000` — dikhata hai kaunsi key lagi aur kaunsi API chali.
+
+## v2.3 — Photos on Backblaze B2
+
+`images` table ab sirf `(id, user_id, file_key)`. Photos B2 **private bucket** me; `GET /img/{file_key}` 1 ghante ka pre-signed link bana ke redirect karta hai.
+Env / key file / `backend/config_keys.py` me chahiye: `B2_ENDPOINT_URL`, `B2_KEY_ID`, `B2_APP_KEY`, `B2_BUCKET_NAME`.
+Purani DB wali photos startup par apne aap B2 me upload hoti hain (har photo verify hone ke baad hi purane columns hat-te hain); purane `/img/12` links chalte rehte hain.
+Keys na hon to app crash nahi hota — upload "storage unavailable" deta hai.

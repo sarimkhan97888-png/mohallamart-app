@@ -20,7 +20,11 @@
                 style="@style/MM.Title"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="1" />
+                android:layout_weight="1" 
+                android:minHeight="48dp"
+                android:gravity="center_vertical"
+                android:background="?attr/selectableItemBackground"
+                />
 
             <TextView
                 android:id="@+id/tvStatus"
@@ -89,6 +93,16 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp" />
+
+        <TextView
+            android:id="@+id/tvNote"
+            style="@style/MM.Body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_green_soft"
+            android:padding="10dp"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/tvPay"
@@ -171,6 +185,33 @@
                         android:layout_height="wrap_content"
                         android:textStyle="bold" />
                 </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/optKhata"
+                    android:layout_width="0dp"
+                    android:layout_height="92dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_tile"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/icKhata"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="📒"
+                        android:textSize="30sp" />
+
+                    <TextView
+                        android:id="@+id/tvKhataLbl"
+                        style="@style/MM.Body"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textStyle="bold" />
+                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
 
@@ -190,7 +231,7 @@
             android:textColor="@color/mm_red"
             android:visibility="gone" />
 
-        <ProgressBar
+        <com.mohallamart.app.util.MmLoader
             android:id="@+id/progress"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

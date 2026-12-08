@@ -63,6 +63,9 @@ class StoreProductsFragment : Fragment() {
     private var searchJob: Job? = null
     private var dlg: DialogAddProductBinding? = null
     private var dlgImageUrl: String? = null
+    private val voice = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (_b != null) com.mohallamart.app.util.VoiceSearch.apply(b.etSearch, r)
+    }
 
     private val scanLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == Activity.RESULT_OK) {
@@ -89,6 +92,7 @@ class StoreProductsFragment : Fragment() {
         b.swipe.setOnRefreshListener { loadList() }
         b.btnScan.setOnClickListener { scanLauncher.launch(Intent(requireContext(), ScannerActivity::class.java)) }
         b.btnManual.setOnClickListener { showAddDialog("MM" + System.currentTimeMillis(), null, null, false, null) }
+        com.mohallamart.app.util.VoiceSearch.attach(b.etSearch) { voice.launch(it) }
         b.etSearch.doAfterTextChanged { t ->
             searchJob?.cancel()
             searchJob = viewLifecycleOwner.lifecycleScope.launch {
@@ -124,6 +128,10 @@ class StoreProductsFragment : Fragment() {
         v.tvName.text = item.name
         v.tvMeta.text = listOfNotNull(item.unit, item.category?.let { Categories.label(it) }).filter { it.isNotBlank() }.joinToString(" • ")
         v.tvPrice.text = rupee(item.price) + if (item.mrp > 0) tr("   (MRP ${rupee(item.mrp)})", "   (एमआरपी ${rupee(item.mrp)})") else ""
+        val extra = mutableListOf<String>()
+        if (item.stockQty != null) extra += (if (item.lowStock == true) "⚠️ " else "📦 ") + tr("Qty ${item.stockQty}", "मात्रा ${item.stockQty}")
+        if (item.bulkQty != null && item.bulkPrice != null) extra += "🏷️ " + tr("${item.bulkQty} for ${rupee(item.bulkPrice)}", "${item.bulkQty} के ${rupee(item.bulkPrice)}")
+        if (extra.isNotEmpty()) v.tvMeta.text = (v.tvMeta.text.toString() + "\n" + extra.joinToString("   ")).trim()
         v.swStock.isChecked = item.inStock
         v.tvStock.text = if (item.inStock) tr("In stock", "स्टॉक में") else tr("Out of stock", "स्टॉक खत्म")
         v.tvStock.setTextColor(if (item.inStock) Color.parseColor("#6B6B6B") else Color.parseColor("#D32F2F"))
@@ -139,27 +147,69 @@ class StoreProductsFragment : Fragment() {
         }
     }
 
+    /** Price + stock quantity + bulk offer (jaise 10 ke Rs 140) ek hi themed popup me. */
     private fun editPrice(item: InventoryItem) {
         val ctx = requireContext()
-        val et = EditText(ctx).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setText(item.price.toString())
-            setSelection(text.length)
+        val v = com.mohallamart.app.databinding.DialogEditProductBinding.inflate(layoutInflater)
+        v.tvTitle.text = item.name
+        v.lblPrice.text = "💰 " + tr("Selling price", "बिक्री कीमत")
+        v.lblStock.text = "📦 " + tr("Quantity in stock (leave empty = don't track)", "स्टॉक में मात्रा (खाली = गिनती नहीं)")
+        v.lblBulk.text = "🏷️ " + tr("Bulk offer (optional)", "बल्क ऑफ़र (वैकल्पिक)")
+        v.tvFor.text = tr("for ₹", "के ₹")
+        v.etBulkQty.hint = tr("Qty", "मात्रा")
+        v.etBulkPrice.hint = tr("Total", "कुल")
+        v.etPrice.setText(item.price.toString())
+        v.etStock.setText(item.stockQty?.toString() ?: "")
+        v.etBulkQty.setText(item.bulkQty?.toString() ?: "")
+        v.etBulkPrice.setText(item.bulkPrice?.toString() ?: "")
+        v.btnNo.text = tr("Cancel", "रद्द करें")
+        v.btnYes.text = tr("Save", "सहेजें")
+        fun preview() {
+            val q = v.etBulkQty.text.toString().toIntOrNull(); val bp = v.etBulkPrice.text.toString().toIntOrNull()
+            val p = v.etPrice.text.toString().toIntOrNull() ?: item.price
+            v.tvBulkPreview.text = when {
+                q != null && bp != null && q >= 2 && bp < q * p -> tr("Customers see: $q for ${rupee(bp)} (saves ${rupee(q * p - bp)})", "ग्राहक को दिखेगा: $q के ${rupee(bp)} (${rupee(q * p - bp)} की बचत)")
+                q != null || bp != null -> tr("Bulk total must be less than qty × price", "बल्क कुल, मात्रा × कीमत से कम होना चाहिए")
+                else -> ""
+            }
         }
-        val box = FrameLayout(ctx).apply { setPadding(56, 24, 56, 0); addView(et) }
-        MaterialAlertDialogBuilder(ctx)
-            .setTitle(tr("${item.name} — new price", "${item.name} — नई कीमत"))
-            .setView(box)
-            .setPositiveButton(tr("Save", "सहेजें")) { _, _ ->
-                val p = et.text.toString().toIntOrNull()
-                when {
-                    p == null || p < 0 || p > 100000 -> ctx.toast(tr("Enter a valid price", "सही कीमत डालें"))
-                    item.mrp > 0 && p > item.mrp -> ctx.toast(tr("Price can't be more than MRP (${rupee(item.mrp)})", "कीमत एमआरपी (${rupee(item.mrp)}) से ज़्यादा नहीं हो सकती"))
-                    else -> patch(item.inventoryId, InventoryPatchIn(customPrice = p))
+        v.etBulkQty.doAfterTextChanged { preview() }; v.etBulkPrice.doAfterTextChanged { preview() }; v.etPrice.doAfterTextChanged { preview() }
+        preview()
+        val d = android.app.Dialog(ctx)
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        d.setContentView(v.root)
+        d.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setLayout((ctx.resources.displayMetrics.widthPixels * 0.92f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        v.btnNo.setOnClickListener { d.dismiss() }
+        v.btnYes.setOnClickListener {
+            val p = v.etPrice.text.toString().toIntOrNull()
+            val stockTxt = v.etStock.text.toString().trim()
+            val stock = stockTxt.toIntOrNull()
+            val bq = v.etBulkQty.text.toString().toIntOrNull(); val bp = v.etBulkPrice.text.toString().toIntOrNull()
+            when {
+                p == null || p < 0 || p > 100000 -> ctx.toast(tr("Enter a valid price", "सही कीमत डालें"))
+                item.mrp > 0 && p > item.mrp -> ctx.toast(tr("Price can't be more than MRP (${rupee(item.mrp)})", "कीमत एमआरपी (${rupee(item.mrp)}) से ज़्यादा नहीं हो सकती"))
+                stockTxt.isNotEmpty() && stock == null -> ctx.toast(tr("Enter a valid quantity", "सही मात्रा डालें"))
+                (bq == null) != (bp == null) -> ctx.toast(tr("Fill both bulk quantity and bulk total, or leave both empty", "बल्क की मात्रा और कुल दोनों भरें, या दोनों खाली छोड़ें"))
+                bq != null && bp != null && (bq < 2 || bp >= bq * p) -> ctx.toast(tr("Bulk total must be less than qty × price", "बल्क कुल, मात्रा × कीमत से कम होना चाहिए"))
+                else -> {
+                    d.dismiss()
+                    patch(item.inventoryId, InventoryPatchIn(
+                        customPrice = if (p != item.price) p else null,
+                        stockQty = stock.takeIf { it != item.stockQty },
+                        clearStock = if (stockTxt.isEmpty() && item.stockQty != null) true else null,
+                        bulkQty = bq.takeIf { bq != null && (bq != item.bulkQty || bp != item.bulkPrice) },
+                        bulkPrice = bp.takeIf { bq != null && (bq != item.bulkQty || bp != item.bulkPrice) },
+                        clearBulk = if (bq == null && item.bulkQty != null) true else null))
                 }
             }
-            .setNegativeButton(tr("Cancel", "रद्द करें"), null)
-            .show()
+        }
+        d.show()
+        v.card.alpha = 0f; v.card.translationY = 40f
+        v.card.animate().alpha(1f).translationY(0f).setDuration(240).start()
     }
 
     private fun confirmDelete(item: InventoryItem) {

@@ -12,6 +12,8 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
+import com.google.gson.reflect.TypeToken
+import com.mohallamart.app.util.OfflineCache
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -59,7 +61,7 @@ class StoresFragment : Fragment() {
         v.img.loadUrl(s.shopPhotoUrl)
         v.img.colorFilter = if (s.isOpen) null else ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
         v.img.alpha = if (s.isOpen) 1f else 0.75f
-        v.tvName.text = s.shopName
+        v.tvName.text = (if (s.isFav == true) "❤️ " else "") + s.shopName
         v.tvArea.text = listOfNotNull(s.areaName, s.famousPlace).filter { it.isNotBlank() }
             .joinToString(" • ").ifEmpty { s.address ?: "" }
         v.tvBadge.text = if (s.isOpen) tr("Open", "खुली") else tr("Closed", "बंद")
@@ -67,6 +69,8 @@ class StoresFragment : Fragment() {
         var info = tr("${kmText(s.distanceKm)} • Delivery ${rupee(s.deliveryCharge ?: 0)}", "${kmText(s.distanceKm)} • डिलीवरी ${rupee(s.deliveryCharge ?: 0)}")
         if (s.minOrderAmount > 0) info += tr(" • Min ${rupee(s.minOrderAmount)}", " • न्यूनतम ${rupee(s.minOrderAmount)}")
         if (s.deliverable == false) info += tr(" • Too far", " • बहुत दूर")
+        if (s.etaMin != null && s.isOpen) info += " • 🕒 ~${s.etaMin} " + tr("min", "मिनट")
+        if ((s.ratingCount ?: 0) > 0) info += " • ⭐ ${"%.1f".format(java.util.Locale.US, s.ratingAvg ?: 0.0)} (${s.ratingCount})"
         v.tvInfo.text = info
         v.root.setOnClickListener {
             when {
@@ -92,11 +96,20 @@ class StoresFragment : Fragment() {
             b.swipe.isRefreshing = false
             if (b.rv.adapter !== adapter) b.rv.adapter = adapter
             r.onSuccess {
+                OfflineCache.save("nearby_stores", it)
                 adapter.items = it
                 b.rv.scheduleLayoutAnimation()
                 b.tvEmpty.emptyState("🏪", tr("There are no shops within 5 km of you yet.", "आपके 5 किमी के दायरे में अभी कोई दुकान नहीं है।"))
                 b.tvEmpty.show(it.isEmpty())
-            }.onFailure { fail(it) }
+            }.onFailure { e ->
+                val cached = if (OfflineCache.usable(e))
+                    OfflineCache.load("nearby_stores", object : TypeToken<List<StoreInfo>>() {}) else null
+                if (cached != null) {
+                    adapter.items = cached
+                    b.tvEmpty.show(false)
+                    OfflineCache.notice(requireContext())
+                } else fail(e)
+            }
         }
     }
 

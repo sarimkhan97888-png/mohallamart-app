@@ -19,13 +19,11 @@ CREATE TABLE IF NOT EXISTS users (
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS lang VARCHAR(2) NOT NULL DEFAULT 'en';
 
--- Small compressed photos only (<=150KB each, app resizes to ~600px). Shop/owner/product photos.
+-- Photos Backblaze B2 (private bucket) me rehti hain; yahan sirf file ka key. Purani BYTEA table ho to server startup par apne aap migrate hoti hai.
 CREATE TABLE IF NOT EXISTS images (
     id          BIGSERIAL PRIMARY KEY,
-    user_id     BIGINT REFERENCES users(id) ON DELETE SET NULL,
-    mime        VARCHAR(20) NOT NULL,
-    data        BYTEA NOT NULL,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+    user_id     BIGINT NOT NULL,
+    file_key    VARCHAR(255) NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_images_user ON images (user_id);
 
@@ -117,7 +115,7 @@ CREATE INDEX IF NOT EXISTS idx_orders_user  ON orders (user_id, created_at DESC)
 CREATE TABLE IF NOT EXISTS support_messages (
     id          BIGSERIAL PRIMARY KEY,
     user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    category    VARCHAR(10) NOT NULL CHECK (category IN ('ORDER','PAYMENT','OTHER')),
+    category    VARCHAR(10) NOT NULL CHECK (category IN ('ORDER','PAYMENT','DELIVERY','PRODUCT','ACCOUNT','SHOP','OTHER')),
     order_code  VARCHAR(20),
     message     VARCHAR(1000) NOT NULL,
     status      VARCHAR(10) NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','DONE')),
@@ -128,3 +126,58 @@ CREATE INDEX IF NOT EXISTS idx_support_status ON support_messages (status, creat
 
 -- (optional) galat spelling wali search ke liye; na ho to bhi search chalti hai
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+CREATE TABLE IF NOT EXISTS admins (
+    email      TEXT PRIMARY KEY,
+    added_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ===== v2.4: reviews, stock quantity, block/suspend (main.py startup me bhi apne aap chalta hai) =====
+CREATE TABLE IF NOT EXISTS reviews (
+    id         BIGSERIAL PRIMARY KEY,
+    order_id   BIGINT NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+    store_id   BIGINT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+    user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    rating     SMALLINT NOT NULL CHECK (rating BETWEEN 1 AND 5),
+    comment    VARCHAR(300),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_reviews_store ON reviews (store_id, created_at DESC);
+ALTER TABLE store_inventory ADD COLUMN IF NOT EXISTS stock_qty INTEGER CHECK (stock_qty IS NULL OR stock_qty >= 0);
+ALTER TABLE users  ADD COLUMN IF NOT EXISTS blocked BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users  ADD COLUMN IF NOT EXISTS blocked_reason VARCHAR(200);
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS suspended_reason VARCHAR(200);
+
+-- ===== v2.5: order note, bulk price, favourites, khata, shop hours (main.py startup me bhi apne aap chalta hai) =====
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS note VARCHAR(200);
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_pref_check;
+ALTER TABLE orders ADD CONSTRAINT orders_payment_pref_check CHECK (payment_pref IS NULL OR payment_pref IN ('COD','UPI','KHATA'));
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_method_check;
+ALTER TABLE orders ADD CONSTRAINT orders_payment_method_check CHECK (payment_method IS NULL OR payment_method IN ('CASH','UPI','KHATA'));
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS opens_at TIME;
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS closes_at TIME;
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS prep_minutes INTEGER NOT NULL DEFAULT 15;
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS auto_closed_on DATE;
+ALTER TABLE stores ADD COLUMN IF NOT EXISTS auto_opened_on DATE;
+ALTER TABLE store_inventory ADD COLUMN IF NOT EXISTS bulk_qty INTEGER CHECK (bulk_qty IS NULL OR bulk_qty >= 2);
+ALTER TABLE store_inventory ADD COLUMN IF NOT EXISTS bulk_price INTEGER CHECK (bulk_price IS NULL OR bulk_price >= 0);
+CREATE TABLE IF NOT EXISTS favorite_stores (
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    store_id BIGINT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (user_id, store_id));
+CREATE TABLE IF NOT EXISTS khata_accounts (
+    id BIGSERIAL PRIMARY KEY,
+    store_id BIGINT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE (store_id, user_id));
+CREATE TABLE IF NOT EXISTS khata_entries (
+    id BIGSERIAL PRIMARY KEY,
+    account_id BIGINT NOT NULL REFERENCES khata_accounts(id) ON DELETE CASCADE,
+    kind VARCHAR(8) NOT NULL CHECK (kind IN ('CREDIT','PAYMENT')),
+    amount INTEGER NOT NULL CHECK (amount > 0),
+    order_id BIGINT REFERENCES orders(id) ON DELETE SET NULL,
+    note VARCHAR(120), created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE UNIQUE INDEX IF NOT EXISTS uq_khata_order ON khata_entries (order_id) WHERE order_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_khata_entries_acc ON khata_entries (account_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS app_state (key VARCHAR(40) PRIMARY KEY, value VARCHAR(200));

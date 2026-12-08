@@ -32,6 +32,7 @@ object Net {
         if (inited) return
         prefs = Prefs(ctx.applicationContext)
         Lang.init(ctx)
+        com.mohallamart.app.util.OfflineCache.init(ctx)
         // 60s timeout: free Render/Koyeb server so ke uthta hai (cold start)
         val client = OkHttpClient.Builder()
             .connectTimeout(60, TimeUnit.SECONDS)
@@ -76,7 +77,7 @@ fun Throwable.httpCode(): Int = (this as? ApiException)?.code ?: -1
 
 private fun parseError(e: HttpException): String = try {
     val body = e.response()?.errorBody()?.string().orEmpty()
-    val detail = JsonParser().parse(body).asJsonObject.get("detail")
+    val detail = JsonParser.parseString(body).asJsonObject.get("detail")
     when {
         detail == null -> tr("Server error (${e.code()})", "सर्वर त्रुटि (${e.code()})")
         detail.isJsonPrimitive -> detail.asString

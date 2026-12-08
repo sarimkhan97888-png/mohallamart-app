@@ -13,6 +13,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.mohallamart.app.R
 import com.mohallamart.app.data.AdminRejectIn
 import com.mohallamart.app.data.AdminStoreDetail
+import com.mohallamart.app.data.BlockIn
+import com.mohallamart.app.util.MmDialog
 import com.mohallamart.app.data.Net
 import com.mohallamart.app.data.apiCall
 import com.mohallamart.app.databinding.ActivityAdminStoreBinding
@@ -61,8 +63,8 @@ class AdminStoreDetailActivity : BaseActivity() {
             "REJECTED" -> tr("Rejected", "अस्वीकृत") to R.drawable.bg_badge_closed
             else -> tr("Pending", "लंबित") to R.drawable.bg_badge_wait
         }
-        b.tvBadge.text = txt
-        b.tvBadge.setBackgroundResource(bg)
+        b.tvBadge.text = if (s.suspended == true) tr("Suspended", "निलंबित") else txt
+        b.tvBadge.setBackgroundResource(if (s.suspended == true) R.drawable.bg_badge_closed else bg)
 
         val lines = mutableListOf<String>()
         lines += "👤 ${tr("Owner", "मालिक")}: ${s.ownerName ?: ""} (${s.ownerEmail ?: ""})"
@@ -78,6 +80,8 @@ class AdminStoreDetailActivity : BaseActivity() {
             if (s.codEnabled) tr("Cash", "कैश") else null, if (s.onlineQrEnabled) "UPI QR" else null).joinToString(" + ")
         if (s.status == "APPROVED") lines += if (s.isOpen) tr("🟢 Online", "🟢 ऑनलाइन") else tr("🔴 Offline", "🔴 ऑफ़लाइन")
         s.rejectReason?.let { lines += "❌ ${tr("Reason", "कारण")}: $it" }
+        if ((s.ratingCount ?: 0) > 0) lines += "⭐ ${"%.1f".format(java.util.Locale.US, s.ratingAvg ?: 0.0)} (${s.ratingCount} ${tr("reviews", "रिव्यू")})"
+        if (s.suspended == true) lines += "🚫 ${tr("Suspended by admin", "एडमिन ने निलंबित किया")}" + (s.suspendedReason?.let { ": $it" } ?: "")
         b.tvInfo.text = lines.joinToString("\n")
 
         b.btnMap.text = tr("📍 View on map", "📍 नक्शे पर देखें")
@@ -124,6 +128,19 @@ class AdminStoreDetailActivity : BaseActivity() {
         b.btnReject.show(s.status != "REJECTED")
         b.btnReject.text = if (s.status == "APPROVED") tr("Stop / Reject shop", "दुकान बंद / अस्वीकार करें") else tr("❌ Reject", "❌ अस्वीकार करें")
         b.btnReject.setOnClickListener { askReason() }
+
+        val susp = s.suspended == true
+        b.btnSuspend.show(s.status == "APPROVED")
+        b.btnSuspend.text = if (susp) tr("Unsuspend shop", "निलंबन हटाएँ") else tr("Suspend shop", "दुकान निलंबित करें")
+        b.btnSuspend.setOnClickListener {
+            MmDialog.show(this, if (susp) "✅" else "🚫",
+                if (susp) tr("Unsuspend this shop?", "निलंबन हटाएँ?") else tr("Suspend this shop?", "दुकान निलंबित करें?"),
+                if (susp) tr("The shop can reopen. The owner must switch it Open again.", "दुकान फिर खुल सकेगी। मालिक को इसे दोबारा 'खुली' करना होगा।")
+                else tr("It will be hidden from customers and closed immediately.", "यह ग्राहकों को दिखनी बंद हो जाएगी और तुरंत बंद हो जाएगी।"),
+                tr("Yes", "हाँ"), tr("No", "नहीं"), danger = !susp) {
+                act { if (susp) Net.api.adminUnsuspendStore(storeId) else Net.api.adminSuspendStore(storeId, BlockIn()) }
+            }
+        }
     }
 
     private fun askReason() {

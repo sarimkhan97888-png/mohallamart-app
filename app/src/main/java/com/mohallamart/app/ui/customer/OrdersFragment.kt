@@ -11,6 +11,8 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
+import com.google.gson.reflect.TypeToken
+import com.mohallamart.app.util.OfflineCache
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -106,11 +108,20 @@ class OrdersFragment : Fragment() {
             b.swipe.isRefreshing = false
             if (b.rv.adapter !== adapter) b.rv.adapter = adapter
             r.onSuccess {
+                OfflineCache.save("my_orders", it)
                 adapter.items = it
                 b.rv.scheduleLayoutAnimation()
                 b.tvEmpty.emptyState("🧾", tr("You haven't placed any orders yet.", "आपने अभी तक कोई ऑर्डर नहीं किया है।"))
                 b.tvEmpty.show(it.isEmpty())
-            }.onFailure { fail(it) }
+            }.onFailure { e ->
+                val cached = if (OfflineCache.usable(e))
+                    OfflineCache.load("my_orders", object : TypeToken<List<Order>>() {}) else null
+                if (cached != null) {
+                    adapter.items = cached
+                    b.tvEmpty.show(false)
+                    OfflineCache.notice(requireContext())
+                } else fail(e)
+            }
         }
     }
 

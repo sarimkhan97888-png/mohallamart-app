@@ -122,10 +122,11 @@ class MainActivity : BaseActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
                     val r = apiCall { Net.api.me() }
-                    var pending = false
+                    var pending = true      // network fail par bhi polling chalti rahe
                     r.onSuccess { me ->
                         val st = me.store?.status ?: ""
                         pending = st == "PENDING"
+                        if (st.isEmpty()) pending = false
                         val prev = Net.prefs.lastStoreStatus
                         Net.prefs.lastStoreStatus = st
                         if (prev == "PENDING" && me.store != null && (st == "APPROVED" || st == "REJECTED")) announceDecision(me.store)
@@ -145,7 +146,7 @@ class MainActivity : BaseActivity() {
                    else tr("Reason: ${s.rejectReason ?: "-"}", "कारण: ${s.rejectReason ?: "-"}")
         Notifs.show(this, 4_000_000, title, body, Notifs.CH_UPDATES,
             Intent(this, MainActivity::class.java).putExtra(EXTRA_TAB, "profile").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
-        MmDialog.show(this, if (ok) "🎉" else "😕", title, body, tr("OK", "ठीक है"), danger = !ok)
+        MmDialog.show(this, if (ok) "🎉" else "😕", title.removePrefix("🎉 "), body, tr("OK", "ठीक है"), danger = !ok)
         if (ok) OrderWatcherService.sync(this, s.isOpen)
         // Profile tab khula ho to naya status dikhao
         if (supportFragmentManager.findFragmentById(R.id.container) is ProfileFragment)

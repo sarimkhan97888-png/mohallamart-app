@@ -123,7 +123,7 @@
             android:id="@+id/rgPay"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal">
+            android:orientation="vertical">
 
             <RadioButton
                 android:id="@+id/rbCod"
@@ -136,9 +136,38 @@
                 android:id="@+id/rbUpi"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
                 android:text="@string/upi_qr" />
+
+            <RadioButton
+                android:id="@+id/rbKhata"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:visibility="gone" />
         </RadioGroup>
+
+        <TextView
+            android:id="@+id/tvEta"
+            style="@style/MM.Body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <EditText
+            android:id="@+id/etNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_search_white"
+            android:drawableStart="@drawable/ic_note"
+            android:drawablePadding="8dp"
+            android:inputType="textCapSentences|textMultiLine"
+            android:maxLength="200"
+            android:maxLines="3"
+            android:minHeight="48dp"
+            android:padding="12dp"
+            android:textSize="14sp" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnPlace"
@@ -148,7 +177,7 @@
             android:enabled="false"
             android:text="@string/place_order" />
 
-        <ProgressBar
+        <com.mohallamart.app.util.MmLoader
             android:id="@+id/progress"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

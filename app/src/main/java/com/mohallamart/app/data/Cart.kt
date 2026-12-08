@@ -16,7 +16,7 @@ object Cart {
     private fun fire() = listeners.toList().forEach { it() }
 
     fun count() = lines.values.sumOf { it.qty }
-    fun subtotal() = lines.values.sumOf { it.p.price * it.qty }
+    fun subtotal() = lines.values.sumOf { it.p.lineTotal(it.qty) }
     fun qty(id: Long) = lines[id]?.qty ?: 0
     fun isEmpty() = lines.isEmpty()
     fun canAdd(p: ProductItem) = lines.isEmpty() || storeId == p.storeId
@@ -45,9 +45,10 @@ object Cart {
         clear()
         items.forEach { r ->
             val p = ProductItem(r.inventoryId, r.name, r.brand, r.unit, r.category, r.mrp, r.price,
-                r.imageUrl, r.storeId, r.shopName, null)
+                r.imageUrl, r.storeId, r.shopName, null, r.stockQty, r.bulkQty, r.bulkPrice)
             if (lines.isEmpty()) { storeId = p.storeId; shopName = p.shopName ?: "" }
-            lines[p.inventoryId] = CartLine(p, r.qty.coerceIn(1, 50))
+            val cap = if (r.stockQty != null) minOf(50, r.stockQty) else 50
+            if (cap >= 1) lines[p.inventoryId] = CartLine(p, r.qty.coerceIn(1, cap))
         }
         fire()
     }

@@ -5,7 +5,11 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.widget.doAfterTextChanged
+import com.google.gson.reflect.TypeToken
+import com.mohallamart.app.util.OfflineCache
+import com.mohallamart.app.util.VoiceSearch
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
@@ -35,6 +39,9 @@ class HomeFragment : Fragment() {
     private var category: String? = null
     private var query = ""
     private var searchJob: Job? = null
+    private val voice = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (_b != null) VoiceSearch.apply(b.etSearch, r)
+    }
 
     override fun onCreateView(i: LayoutInflater, c: ViewGroup?, s: Bundle?): View {
         _b = FragmentHomeBinding.inflate(i, c, false)
@@ -51,6 +58,7 @@ class HomeFragment : Fragment() {
             startActivity(Intent(requireContext(), ProfileSetupActivity::class.java)
                 .putExtra(ProfileSetupActivity.EXTRA_EDIT, true))
         }
+        VoiceSearch.attach(b.etSearch) { voice.launch(it) }
         b.catBox.setupCategoryTiles { cat -> category = cat; load() }
         b.etSearch.doAfterTextChanged { t ->
             searchJob?.cancel()
@@ -80,13 +88,23 @@ class HomeFragment : Fragment() {
             if (_b == null) return@launch
             b.swipe.isRefreshing = false
             if (b.rv.adapter !== adapter) b.rv.adapter = adapter
+            val plain = query.isBlank() && category == null
             r.onSuccess {
+                if (plain) OfflineCache.save("home_products", it)
                 adapter.items = it
                 b.rv.scheduleLayoutAnimation()
                 b.tvEmpty.emptyState("🛒", tr("No shop is open near you right now, or this item wasn't found.",
                     "आपके आस-पास अभी कोई दुकान खुली नहीं है या यह सामान नहीं मिला।"))
                 b.tvEmpty.show(it.isEmpty())
-            }.onFailure { fail(it) }
+            }.onFailure { e ->
+                val cached = if (plain && OfflineCache.usable(e))
+                    OfflineCache.load("home_products", object : TypeToken<List<ProductItem>>() {}) else null
+                if (cached != null) {
+                    adapter.items = cached
+                    b.tvEmpty.show(false)
+                    OfflineCache.notice(requireContext())
+                } else fail(e)
+            }
         }
     }
 

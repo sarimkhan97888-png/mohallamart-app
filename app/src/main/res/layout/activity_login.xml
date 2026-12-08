@@ -52,7 +52,7 @@
         android:text="@string/login_google"
         android:textSize="16sp" />
 
-    <ProgressBar
+    <com.mohallamart.app.util.MmLoader
         android:id="@+id/progress"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"

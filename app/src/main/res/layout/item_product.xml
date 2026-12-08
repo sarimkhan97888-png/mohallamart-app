@@ -60,6 +60,16 @@
                 android:textSize="12sp" />
 
             <TextView
+                android:id="@+id/tvBulk"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:textColor="@color/mm_primary"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <TextView
                 android:id="@+id/tvShop"
                 style="@style/MM.Muted"
                 android:layout_width="match_parent"

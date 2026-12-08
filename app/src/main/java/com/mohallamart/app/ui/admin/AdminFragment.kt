@@ -17,6 +17,10 @@ import com.mohallamart.app.data.AdminOrderRow
 import com.mohallamart.app.data.AdminStats
 import com.mohallamart.app.data.AdminStoreRow
 import com.mohallamart.app.data.AdminUserRow
+import com.mohallamart.app.data.BlockIn
+import com.mohallamart.app.util.Loading
+import com.mohallamart.app.util.MmDialog
+import com.mohallamart.app.util.toast
 import com.mohallamart.app.data.Net
 import com.mohallamart.app.data.SupportRow
 import com.mohallamart.app.data.apiCall
@@ -57,6 +61,7 @@ class AdminFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         b.tvHeader.text = tr("Admin panel", "एडमिन पैनल")
+        if (arguments?.getBoolean("embedded") == true) b.tvHeader.show(false)   // Admin screen ka apna header hai
         listOf(
             tr("📊 Dashboard", "📊 डैशबोर्ड"), tr("🆕 Requests", "🆕 अनुरोध"), tr("🏪 Shops", "🏪 दुकानें"),
             tr("❌ Rejected", "❌ अस्वीकृत"), tr("👥 Users", "👥 उपयोगकर्ता"), tr("🧾 Orders", "🧾 ऑर्डर"), tr("💬 Support", "💬 सहायता")
@@ -198,11 +203,36 @@ class AdminFragment : Fragment() {
             tr("Joined", "जुड़े") + " " + u.createdAt.prettyTime()
         ).filterNotNull().joinToString(" • ")
         v.tvOrders.text = "🧾 ${u.orderCount} " + tr("orders", "ऑर्डर")
-        v.tvBadge.show(u.storeStatus != null)
-        if (u.storeStatus != null) {
+        val blocked = u.blocked == true
+        v.tvBadge.show(blocked || u.storeStatus != null)
+        if (blocked) {
+            v.tvBadge.text = tr("🚫 Blocked", "🚫 ब्लॉक")
+            v.tvBadge.setBackgroundResource(R.drawable.bg_badge_closed)
+        } else if (u.storeStatus != null) {
             val (txt, bg) = storeBadge(u.storeStatus)
             v.tvBadge.text = "🏪 $txt"
             v.tvBadge.setBackgroundResource(bg)
+        }
+        v.btnBlock.text = if (blocked) tr("Unblock user", "ब्लॉक हटाएँ") else tr("Block user", "यूज़र ब्लॉक करें")
+        v.btnBlock.setTextColor(requireContext().getColor(if (blocked) R.color.mm_primary else R.color.mm_red))
+        v.btnBlock.iconTint = android.content.res.ColorStateList.valueOf(requireContext().getColor(if (blocked) R.color.mm_primary else R.color.mm_red))
+        v.btnBlock.setOnClickListener {
+            MmDialog.show(requireContext(), if (blocked) "✅" else "🚫",
+                if (blocked) tr("Unblock this user?", "इस यूज़र का ब्लॉक हटाएँ?") else tr("Block this user?", "इस यूज़र को ब्लॉक करें?"),
+                (u.name ?: u.email ?: "") + "\n" + if (blocked) tr("They will be able to use the app again.", "वह फिर से ऐप इस्तेमाल कर सकेगा।")
+                else tr("They won't be able to use the app until you unblock them.", "आपके अनब्लॉक करने तक वह ऐप इस्तेमाल नहीं कर सकेगा।"),
+                if (blocked) tr("Yes, unblock", "हाँ, अनब्लॉक करें") else tr("Yes, block", "हाँ, ब्लॉक करें"),
+                tr("No", "नहीं"), danger = !blocked) { setBlocked(u, !blocked) }
+        }
+    }
+
+    private fun setBlocked(u: AdminUserRow, block: Boolean) {
+        val ld = Loading.show(requireContext(), tr("Please wait…", "कृपया रुकें…"))
+        viewLifecycleOwner.lifecycleScope.launch {
+            val r = apiCall { if (block) Net.api.adminBlockUser(u.id, BlockIn()) else Net.api.adminUnblockUser(u.id) }
+            ld.dismiss()
+            if (_b == null) return@launch
+            r.onSuccess { requireContext().toast(tr("Done ✅", "हो गया ✅")); load() }.onFailure { fail(it) }
         }
     }
 
