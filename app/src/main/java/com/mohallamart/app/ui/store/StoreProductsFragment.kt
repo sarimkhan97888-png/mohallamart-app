@@ -239,7 +239,7 @@ class StoreProductsFragment : Fragment() {
                         "प्रोडक्ट डेटाबेस अभी नहीं मिल पाए, इसलिए जानकारी नहीं मिली। हाथ से भर दें — अगली बार के लिए सेव हो जाएगा।")
                     else tr("Barcode $code isn't in the online databases. Fill in the name once — it will be saved for all shops.",
                         "बारकोड $code ऑनलाइन डेटाबेस में नहीं है। नाम एक बार भर दें — सभी दुकानों के लिए सेव हो जाएगा।")
-                    toast(msg)
+                    requireContext().toast(msg)
                 }
                 showAddDialog(code, if (res.found) res.product else null, res.alreadyInShop, res.fromWeb == true, res.suggestedPrice)
             }.onFailure {
