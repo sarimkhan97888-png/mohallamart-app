@@ -46,7 +46,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:gravity="center"
-            android:paddingHorizontal="32dp"
+            android:paddingLeft="32dp" android:paddingRight="32dp"
             android:text="@string/tagline"
             android:textColor="#CCF0D6"
             android:textSize="15sp" />

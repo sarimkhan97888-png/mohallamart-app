@@ -1279,6 +1279,13 @@ async def store_update(b: StoreUpdateIn, s=Depends(owner_dep)):
         raise HTTPException(400, T("need_upi"))
     if data.get("is_open") is True and not payments_ok(cod, online, upi):
         raise HTTPException(400, T("need_payment_open"))
+    if "is_open" in data and "opens_at" not in data:
+        today_ist = datetime.datetime.now(IST).date()
+        if data["is_open"] is False:
+            data["auto_closed_on"] = today_ist      # owner ne khud band kiya: aaj auto-open nahi
+            data["auto_opened_on"] = today_ist
+        else:
+            data["auto_closed_on"] = today_ist      # owner ne khud khola: aaj auto-close nahi
     sets = ", ".join(f"{k}=${i + 2}" for i, k in enumerate(data))  # keys model se aati hain, user input se nahi
     async with pool().acquire() as c:
         row = await c.fetchrow(f"UPDATE stores SET {sets} WHERE id=$1 RETURNING *", s["id"], *data.values())
@@ -1563,8 +1570,8 @@ async def my_order(order_id: int, uid: int = Depends(uid_dep)):
 
 
 async def transition(order_id: int, allowed: list, set_sql: str, args: list,
-                     store_id: Optional[int] = None, user_id: Optional[int] = None) -> dict:
-    """Atomic status change. Double-tap / race me 409 deta hai."""
+                     store_id: Optional[int] = None, user_id: Optional[int] = None, conn=None) -> dict:
+    """Atomic status change. Double-tap / race me 409 deta hai. conn do to usi transaction me chalta hai."""
     where = "id=$1 AND order_status = ANY($2::text[])"
     params: list = [order_id, allowed]
     if store_id is not None:
@@ -1576,7 +1583,7 @@ async def transition(order_id: int, allowed: list, set_sql: str, args: list,
     base = len(params)
     for i in range(len(args), 0, -1):
         set_sql = set_sql.replace(f"$A{i}", f"${base + i}")
-    async with pool().acquire() as c:
+    async def _run(c):
         row = await c.fetchrow(f"UPDATE orders SET {set_sql}, updated_at=now() WHERE {where} RETURNING *",
                                *params, *args)
         if not row:
@@ -1585,6 +1592,10 @@ async def transition(order_id: int, allowed: list, set_sql: str, args: list,
                 raise HTTPException(404, T("order_not_found"))
             raise HTTPException(409, T("order_status_changed", status=cur))
         return dict(row)
+    if conn is not None:
+        return await _run(conn)
+    async with pool().acquire() as c:
+        return await _run(c)
 
 
 @app.post("/api/orders/{order_id}/cancel")
@@ -1795,12 +1806,14 @@ def merge_lookup(results: list) -> Optional[dict]:
     return best
 
 
-async def off_lookup(code: str) -> Optional[dict]:
+async def off_lookup(code: str, stats: Optional[list] = None) -> Optional[dict]:
     """providers.py: 9 APIs ek saath + Gemini AI + web image search (keys api_keys.env / Render env se)."""
     try:
-        return await asyncio.wait_for(providers.lookup(code), timeout=40)
+        return await asyncio.wait_for(providers.lookup(code, stats), timeout=40)
     except Exception as e:  # noqa
         print("barcode lookup fail:", repr(e))
+        if stats is not None:
+            stats.append({"provider": "all", "ok": False, "error": type(e).__name__})
         return None
 
 
@@ -1832,10 +1845,11 @@ async def by_barcode(code: str, s=Depends(owner_dep)):
     if not BARCODE_RE.match(code):
         raise HTTPException(400, T("bad_barcode"))
     from_web = False
+    stats: list = []
     async with pool().acquire() as c:
         m = await c.fetchrow("SELECT * FROM master_products WHERE barcode=$1", code)
     if not m:
-        info = await off_lookup(code)
+        info = await off_lookup(code, stats)
         if info:
             info["image_url"] = await rehost_image(s["user_id"], info)
             async with pool().acquire() as c:
@@ -1855,7 +1869,10 @@ async def by_barcode(code: str, s=Depends(owner_dep)):
                 m = await c.fetchrow("UPDATE master_products SET image_url=$2 WHERE id=$1 AND image_url IS NULL RETURNING *",
                                      m["id"], img) or m
     if not m:
-        return {"found": False, "barcode": code}
+        ok = [x for x in stats if not x.get("error")]      # jawab aaya (mila ya "nahi mila")
+        bad = [x for x in stats if x.get("error")]          # timeout / network / block
+        print("barcode not found", code, "providers ok:", len(ok), "failed:", len(bad))
+        return {"found": False, "barcode": code, "checked": len(stats), "reachable": len(ok), "errors": len(bad)}
     async with pool().acquire() as c:
         inv = await c.fetchrow("SELECT id, custom_price, in_stock FROM store_inventory WHERE store_id=$1 AND master_product_id=$2",
                                s["id"], m["id"])
@@ -1991,8 +2008,8 @@ async def patch_inventory(inv_id: int, b: InventoryPatchIn, s=Depends(owner_dep)
     if clear:
         data.pop("stock_qty", None)
         data["stock_qty"] = None
-    elif "stock_qty" in data and "in_stock" not in data:
-        data["in_stock"] = data["stock_qty"] > 0
+    elif "stock_qty" in data:
+        data["in_stock"] = data["stock_qty"] > 0       # qty 0 ho to in_stock=true nahi ho sakta
     if data.pop("clear_bulk", False):
         data.pop("bulk_qty", None); data.pop("bulk_price", None)
         data["bulk_qty"] = None; data["bulk_price"] = None
@@ -2004,7 +2021,7 @@ async def patch_inventory(inv_id: int, b: InventoryPatchIn, s=Depends(owner_dep)
         if cur_price is None:
             raise HTTPException(404, T("item_not_found"))
         price = data.get("custom_price", cur_price)
-        if data["bulk_price"] >= data["bulk_qty"] * price:
+        if data["bulk_price"] <= 0 or data["bulk_qty"] < 2 or data["bulk_price"] >= data["bulk_qty"] * price:
             raise HTTPException(400, T("bad_bulk"))
     if not data:
         raise HTTPException(400, T("nothing_changed"))
@@ -2083,22 +2100,25 @@ async def deliver_order(order_id: int, b: DeliverIn, bg: BackgroundTasks, s=Depe
     utr = b.utr_number if b.collected_via == "UPI" else None
     on_khata = b.collected_via == "KHATA"
     if on_khata:
+        # ek hi transaction: khata account lock -> order DELIVERED -> udhaar entry (sab ya kuch nahi)
         async with pool().acquire() as c:
-            ok = await c.fetchval(
-                """SELECT 1 FROM orders o JOIN khata_accounts a ON a.store_id=o.store_id AND a.user_id=o.user_id
-                   WHERE o.id=$1 AND o.store_id=$2""", order_id, s["id"])
-        if not ok:
-            raise HTTPException(400, T("store_no_khata"))
-    row = await transition(order_id, ["OUT_FOR_DELIVERY"],
-                           ("order_status='DELIVERED', payment_method=$A1" if on_khata else
-                            "order_status='DELIVERED', payment_status='PAID', payment_method=$A1, utr_number=$A2"),
-                           [b.collected_via] if on_khata else [b.collected_via, utr], store_id=s["id"])
-    if on_khata:
-        async with pool().acquire() as c:
-            await c.execute(
-                """INSERT INTO khata_entries (account_id, kind, amount, order_id, note)
-                   SELECT a.id, 'CREDIT', $3, $1, $4 FROM khata_accounts a WHERE a.store_id=$2 AND a.user_id=$5
-                   ON CONFLICT DO NOTHING""", order_id, s["id"], row["total_amount"], row["order_code"], row["user_id"])
+            async with c.transaction():
+                acc = await c.fetchrow(
+                    """SELECT a.id FROM orders o JOIN khata_accounts a ON a.store_id=o.store_id AND a.user_id=o.user_id
+                       WHERE o.id=$1 AND o.store_id=$2 FOR UPDATE OF a""", order_id, s["id"])
+                if not acc:
+                    raise HTTPException(400, T("store_no_khata"))
+                row = await transition(order_id, ["OUT_FOR_DELIVERY"],
+                                       "order_status='DELIVERED', payment_method=$A1", [b.collected_via],
+                                       store_id=s["id"], conn=c)
+                await c.execute(
+                    """INSERT INTO khata_entries (account_id, kind, amount, order_id, note)
+                       VALUES ($1,'CREDIT',$2,$3,$4) ON CONFLICT DO NOTHING""",
+                    acc["id"], row["total_amount"], order_id, row["order_code"])
+    else:
+        row = await transition(order_id, ["OUT_FOR_DELIVERY"],
+                               "order_status='DELIVERED', payment_status='PAID', payment_method=$A1, utr_number=$A2",
+                               [b.collected_via, utr], store_id=s["id"])
     _notify_customer(bg, row, "order_delivered", total=row["total_amount"])
     return row
 
@@ -2246,10 +2266,16 @@ async def khata_entry(acc_id: int, b: KhataEntryIn, bg: BackgroundTasks, s=Depen
 @app.delete("/api/store/khata/{acc_id}")
 async def khata_remove(acc_id: int, s=Depends(owner_dep)):
     async with pool().acquire() as c:
-        a = await _khata_owned(c, acc_id, s["id"])
-        if a["balance"] != 0:
-            raise HTTPException(400, T("khata_not_zero", bal=a["balance"]))
-        await c.execute("DELETE FROM khata_accounts WHERE id=$1", acc_id)
+        async with c.transaction():
+            await c.fetchval("SELECT id FROM khata_accounts WHERE id=$1 AND store_id=$2 FOR UPDATE", acc_id, s["id"])
+            a = await _khata_owned(c, acc_id, s["id"])
+            pending = await c.fetchval(
+                """SELECT 1 FROM orders WHERE store_id=$1 AND user_id=(SELECT user_id FROM khata_accounts WHERE id=$2)
+                   AND payment_pref='KHATA' AND order_status IN ('PLACED','ACCEPTED','OUT_FOR_DELIVERY') LIMIT 1""",
+                s["id"], acc_id)
+            if a["balance"] != 0 or pending:
+                raise HTTPException(400, T("khata_not_zero", bal=a["balance"]))
+            await c.execute("DELETE FROM khata_accounts WHERE id=$1", acc_id)
     return {"ok": True}
 
 
@@ -2348,11 +2374,20 @@ async def send_daily_report(force: bool = False) -> bool:
         last = await c.fetchval("SELECT value FROM app_state WHERE key='report_date'")
         if last == today and not force:
             return False
-        await c.execute("INSERT INTO app_state (key, value) VALUES ('report_date',$1) ON CONFLICT (key) DO UPDATE SET value=$1", today)
+    if not ADMIN_EMAILS:
+        return False
     subject, body = await build_daily_report()
+    sent = 0
     for em in sorted(ADMIN_EMAILS):
-        await send_email(em, subject, body)
-    return True
+        try:
+            if await send_email(em, subject, body) is not False:
+                sent += 1
+        except Exception as e:  # noqa
+            print("daily report email fail:", repr(e))
+    if sent and not force:       # sirf nightly report 'bhej diya' mark hota hai, wo bhi email jaane ke baad
+        async with pool().acquire() as c:
+            await c.execute("INSERT INTO app_state (key, value) VALUES ('report_date',$1) ON CONFLICT (key) DO UPDATE SET value=$1", today)
+    return bool(sent)
 
 
 async def _background_loop():
@@ -2372,8 +2407,8 @@ async def _background_loop():
 async def admin_daily_report(uid: int = Depends(admin_dep)):
     """Abhi ka report admin ko email + app me text bhi wapas."""
     subject, body = await build_daily_report()
-    await send_daily_report(force=True)
-    return {"subject": subject, "body": body}
+    sent = await send_daily_report(force=True)
+    return {"subject": subject, "body": body, "emailed": sent}
 
 
 # ------------------------------------------------------------------ support (customer / dukaandaar -> admin)
@@ -2518,6 +2553,8 @@ async def admin_block_user(user_id: int, b: BlockIn, admin: int = Depends(admin_
         if user_id == admin or is_admin_email(email):
             raise HTTPException(400, T("cant_block_admin"))
         await c.execute("UPDATE users SET blocked=TRUE, blocked_reason=$2, fcm_token=NULL WHERE id=$1", user_id, b.reason)
+        # dukaandaar block ho to uski dukaan bhi band (naye order na aayein)
+        await c.execute("UPDATE stores SET suspended=TRUE, suspended_reason=COALESCE(suspended_reason,'owner blocked'), is_open=FALSE WHERE user_id=$1", user_id)
     BLOCKED.add(user_id)
     return {"ok": True, "blocked": True}
 

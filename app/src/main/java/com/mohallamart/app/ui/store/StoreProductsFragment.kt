@@ -38,6 +38,7 @@ import com.mohallamart.app.data.MasterProduct
 import com.mohallamart.app.data.Net
 import com.mohallamart.app.data.NewProductIn
 import com.mohallamart.app.data.apiCall
+import com.mohallamart.app.data.httpCode
 import com.mohallamart.app.databinding.DialogAddProductBinding
 import com.mohallamart.app.databinding.FragmentStoreProductsBinding
 import com.mohallamart.app.databinding.ItemInventoryBinding
@@ -232,8 +233,21 @@ class StoreProductsFragment : Fragment() {
             ld.dismiss()
             if (_b == null) return@launch
             r.onSuccess { res ->
+                if (!res.found) {
+                    val net = (res.checked ?: 0) > 0 && (res.reachable ?: 0) == 0
+                    val msg = if (net) tr("Our product databases couldn't be reached right now, so no details were found. Fill them in by hand — they'll be saved for next time.",
+                        "प्रोडक्ट डेटाबेस अभी नहीं मिल पाए, इसलिए जानकारी नहीं मिली। हाथ से भर दें — अगली बार के लिए सेव हो जाएगा।")
+                    else tr("Barcode $code isn't in the online databases. Fill in the name once — it will be saved for all shops.",
+                        "बारकोड $code ऑनलाइन डेटाबेस में नहीं है। नाम एक बार भर दें — सभी दुकानों के लिए सेव हो जाएगा।")
+                    toast(msg)
+                }
                 showAddDialog(code, if (res.found) res.product else null, res.alreadyInShop, res.fromWeb == true, res.suggestedPrice)
-            }.onFailure { fail(it) }
+            }.onFailure {
+                if (it.httpCode() == 0) MmDialog.show(requireContext(), "📡", tr("No connection", "कनेक्शन नहीं"),
+                    tr("Couldn't reach the server. It may be waking up (can take up to a minute). Try the scan again.", "सर्वर तक नहीं पहुँचे। वह जाग रहा हो सकता है (एक मिनट लग सकता है)। फिर स्कैन करें।"),
+                    tr("OK", "ठीक है"))
+                else fail(it)
+            }
         }
     }
 

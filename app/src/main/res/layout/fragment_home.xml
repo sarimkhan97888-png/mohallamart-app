@@ -9,7 +9,7 @@
         android:layout_height="wrap_content"
         android:background="@drawable/bg_header_green"
         android:orientation="vertical"
-        android:paddingHorizontal="16dp"
+        android:paddingLeft="16dp" android:paddingRight="16dp"
         android:paddingTop="14dp"
         android:paddingBottom="18dp">
 
@@ -19,7 +19,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:paddingVertical="4dp"
+            android:paddingTop="4dp" android:paddingBottom="4dp"
             android:textColor="@android:color/white"
             android:textSize="17sp"
             android:textStyle="bold" />
@@ -33,7 +33,7 @@
             android:imeOptions="actionSearch"
             android:inputType="text"
             android:maxLines="1"
-            android:paddingHorizontal="16dp"
+            android:paddingLeft="16dp" android:paddingRight="16dp"
             android:textSize="14sp" />
     </LinearLayout>
 
@@ -47,8 +47,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="10dp" />
+            android:paddingLeft="10dp" android:paddingRight="10dp"
+            android:paddingTop="10dp" android:paddingBottom="10dp" />
     </HorizontalScrollView>
 
     <FrameLayout
@@ -67,7 +67,7 @@
                 android:layout_height="match_parent"
                 android:clipToPadding="false"
                 android:layoutAnimation="@anim/layout_slide_up"
-                android:paddingHorizontal="6dp"
+                android:paddingLeft="6dp" android:paddingRight="6dp"
                 android:paddingBottom="8dp" />
         </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 

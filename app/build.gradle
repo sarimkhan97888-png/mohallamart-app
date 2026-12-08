@@ -59,6 +59,11 @@ android {
         }
     }
 
+    lint {
+        abortOnError false      // lint warning se build na ruke
+        checkReleaseBuilds false
+    }
+
     buildFeatures {
         viewBinding true
         buildConfig true

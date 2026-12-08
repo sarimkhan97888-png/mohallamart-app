@@ -1,8 +1,5 @@
 package com.mohallamart.app.util
 
-import android.animation.ObjectAnimator
-import android.animation.PropertyValuesHolder
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -11,7 +8,7 @@ import android.graphics.SweepGradient
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.View
-import android.view.animation.LinearInterpolator
+import android.view.Choreographer
 import android.widget.FrameLayout
 import android.widget.ImageView
 import com.mohallamart.app.R
@@ -38,8 +35,6 @@ class MmLoader @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     private val oval = RectF()
 
     private var t = 0f                       // 0..1 baar-baar
-    private var ticker: ValueAnimator? = null
-    private var bob: ObjectAnimator? = null
     private val logoWrap = FrameLayout(ctx)
 
     init {
@@ -103,27 +98,41 @@ class MmLoader @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         }
     }
 
-    private fun start() {
-        if (ticker?.isRunning == true) return
-        ticker = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 1500; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
-            addUpdateListener { t = it.animatedValue as Float; invalidate() }
-            start()
+    // Apna frame-loop: Choreographer + System.nanoTime. ValueAnimator ki "animator duration scale"
+    // (battery saver / developer option = 0) par depend nahi, isliye hamesha ghoomta hai.
+    private var running = false
+    private var startNs = 0L
+    private val frame = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!running) return
+            val ms = (System.nanoTime() - startNs) / 1_000_000L
+            t = (ms % 1500L) / 1500f
+            val b = (ms % 1240L) / 620f                 // 0..2 : aage-peeche (ping-pong)
+            val k = if (b <= 1f) b else 2f - b
+            val sc = 0.9f + 0.2f * k
+            logoWrap.scaleX = sc; logoWrap.scaleY = sc
+            logoWrap.rotation = -7f + 14f * k
+            invalidate()
+            Choreographer.getInstance().postFrameCallback(this)
         }
-        bob = ObjectAnimator.ofPropertyValuesHolder(
-            logoWrap,
-            PropertyValuesHolder.ofFloat("scaleX", 0.9f, 1.1f),
-            PropertyValuesHolder.ofFloat("scaleY", 0.9f, 1.1f),
-            PropertyValuesHolder.ofFloat("rotation", -7f, 7f)
-        ).apply { duration = 620; repeatMode = ObjectAnimator.REVERSE; repeatCount = ObjectAnimator.INFINITE; start() }
     }
 
-    private fun stop() { ticker?.cancel(); ticker = null; bob?.cancel(); bob = null }
+    private fun start() {
+        if (running) return
+        running = true
+        startNs = System.nanoTime()
+        Choreographer.getInstance().postFrameCallback(frame)
+    }
 
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); if (isShown) start() }
+    private fun stop() {
+        running = false
+        Choreographer.getInstance().removeFrameCallback(frame)
+    }
+
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); start() }
     override fun onDetachedFromWindow() { stop(); super.onDetachedFromWindow() }
-    override fun onVisibilityChanged(changedView: View, visibility: Int) {
-        super.onVisibilityChanged(changedView, visibility)
-        if (isShown) start() else stop()
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == View.VISIBLE) start() else stop()
     }
 }

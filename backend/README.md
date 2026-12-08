@@ -6,3 +6,11 @@
 - **Admin**: user block/unblock, dukaan suspend/unsuspend, `POST /api/admin/daily-report` (roz raat 22:00 IST email; `DAILY_REPORT_HOUR` env).
 - **Order note**, **favourite shops**, **delivery time (ETA)**, **dukaan ka time** (`opens_at`/`closes_at`, auto open/close), **Khata-book** (`/api/store/khata...`, customer `/api/khata`; payment `KHATA`).
 - Naye tables/columns app start par apne aap bante hain (`ensure_schema`), `schema.sql` me bhi hain.
+
+## v2.6 (fixes)
+- MmLoader: Choreographer frame-loop (animator-scale 0 par bhi ghoomta hai)
+- Barcode: not-found response me `checked/reachable/errors`; app saaf message dikhata hai
+- Khata deliver/remove atomic (transaction + row lock); manual open/close ko auto-sweep override nahi karta
+- Daily report: sirf email jaane ke baad "sent" mark; forced report nightly ko nahi rokta
+- Owner block => dukaan bhi suspend/band; qty 0 par in_stock=true nahi; bulk price validation
+- UI: Zomato-style red theme (colors.xml, header, search, cards)

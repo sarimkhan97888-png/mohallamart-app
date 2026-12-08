@@ -12,7 +12,7 @@
         android:elevation="12dp"
         android:gravity="center_horizontal"
         android:orientation="vertical"
-        android:paddingHorizontal="22dp"
+        android:paddingLeft="22dp" android:paddingRight="22dp"
         android:paddingTop="24dp"
         android:paddingBottom="20dp">
 

@@ -15,8 +15,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:paddingHorizontal="20dp"
-            android:paddingVertical="20dp">
+            android:paddingLeft="20dp" android:paddingRight="20dp"
+            android:paddingTop="20dp" android:paddingBottom="20dp">
 
             <TextView
                 android:id="@+id/tvTitle"
@@ -93,7 +93,7 @@
                     style="@style/MM.Body"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:paddingHorizontal="10dp" />
+                    android:paddingLeft="10dp" android:paddingRight="10dp" />
 
                 <EditText
                     android:id="@+id/etBulkPrice"

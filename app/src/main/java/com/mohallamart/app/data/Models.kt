@@ -270,7 +270,10 @@ data class BarcodeResponse(
     @SerializedName("from_web") val fromWeb: Boolean?,
     val product: MasterProduct?,
     @SerializedName("already_in_shop") val alreadyInShop: InvRef?,
-    @SerializedName("suggested_price") val suggestedPrice: Int?
+    @SerializedName("suggested_price") val suggestedPrice: Int?,
+    val checked: Int? = null,
+    val reachable: Int? = null,
+    val errors: Int? = null
 )
 
 data class AddFromMasterIn(
