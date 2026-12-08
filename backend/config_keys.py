@@ -1,26 +1,21 @@
-"""
-API keys seedhe code me daalni ho to yahan quotes ke andar paste karo.
-Order: Render env var > api_keys.env file > yahan. Khaali ("") chhodo to wo API chhod di jati hai.
+# ==========================================
+# MOHALLAMART API KEYS CONFIGURATION
+# ==========================================
 
-!! Is file ko sirf PRIVATE GitHub repo me rakho. Public repo me daaloge to keys leak ho jayengi. !!
-"""
-KEYS = {
-    # --- Backblaze B2 (photos) ---
-    "B2_ENDPOINT_URL": "",      # jaise https://s3.us-west-004.backblazeb2.com
-    "B2_KEY_ID": "",
-    "B2_APP_KEY": "",
-    "B2_BUCKET_NAME": "",
+# 1. Backblaze B2 (Image Storage)
+# Dhyan rahe: Endpoint URL apne bucket ke region ke hisaab se check kar lena (jaise us-west-004)
+B2_ENDPOINT_URL = "https://s3.us-west-004.backblazeb2.com"
+B2_KEY_ID = "005089e145409a2000000001"
+B2_APP_KEY = "K005VTxVQxze23SI8ttb86djvFxrR7l"
+B2_BUCKET_NAME = "mohallamart-photos"
 
-    # --- barcode APIs ---
-    "GEMINI_API_KEY": "",
-    "SERPER_API_KEY": "",
-    "BARCODELOOKUP_KEY": "",
-    "GOUPC_KEY": "",
-    "EANSEARCH_TOKEN": "",
-    "UPCITEMDB_KEY": "",
-    "UPCDATABASE_KEY": "",
-    "SPOONACULAR_KEY": "",
-    "BRAVE_API_KEY": "",
-    "GOOGLE_CSE_KEY": "",
-    "GOOGLE_CSE_CX": "",
-}
+# 2. Gemini AI (Barcode details ke liye)
+GEMINI_API_KEY = "AQ.Ab8RN6JyNAzVPlJm5AQaa14jTdKc1mhrHIqLVql02u4DS-QcUw"
+
+# 3. Serper (Product photo search ke liye - Abhi iski key nahi hai, baad me daal sakte ho)
+SERPER_API_KEY = ""
+
+# 4. Brevo (Email bhejne ke liye)
+BREVO_API_KEY = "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"
+MAIL_FROM = "sarimkhan97888@gmail.com"
+SUPPORT_EMAIL = "sarimkhan97888@gmail.com"
