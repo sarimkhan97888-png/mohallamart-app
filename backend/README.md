@@ -19,3 +19,8 @@
 - Support: preset par seedha jawab; "Other" par likho -> team; admin `POST /api/admin/support/{id}/reply` (user ko push + chat me jawab)
 - Barcode: providers me redirect follow, server warm-up ping, saaf error messages
 - Theme wapas green; shop panel me tools upar tiles me; naya bottom nav
+
+## v2.8
+- Shop panel: 4 tabs (Orders | Products | Add items | Profile). Products = sirf add kiya hua saman (in/out of stock).
+  "Add items" = 225 common kirana products ka catalog (seed_catalog.py), category chips + search, price daalo -> Add (list se hat jata hai); Scan aur "No barcode" bhi isi tab me.
+- `GET /api/store/browse` (owner), `POST /api/admin/catalog/fetch-images?limit=15` (admin, SERPER/GOOGLE_CSE/BRAVE key se photos laata hai, B2 par rakhta hai)

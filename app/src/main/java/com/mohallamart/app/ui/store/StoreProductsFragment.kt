@@ -22,6 +22,7 @@ import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
@@ -30,7 +31,6 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.bumptech.glide.Glide
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.mohallamart.app.R
-import com.mohallamart.app.data.AddFromMasterIn
 import com.mohallamart.app.data.InvRef
 import com.mohallamart.app.data.InventoryItem
 import com.mohallamart.app.data.InventoryPatchIn
@@ -38,6 +38,8 @@ import com.mohallamart.app.data.MasterProduct
 import com.mohallamart.app.data.Net
 import com.mohallamart.app.data.NewProductIn
 import com.mohallamart.app.data.apiCall
+import com.mohallamart.app.data.AddFromMasterIn
+import com.mohallamart.app.data.CatalogItem
 import com.mohallamart.app.data.httpCode
 import com.mohallamart.app.databinding.DialogAddProductBinding
 import com.mohallamart.app.databinding.FragmentStoreProductsBinding
@@ -56,6 +58,16 @@ import kotlinx.coroutines.launch
 
 /** Products: scan -> auto-fill (naam, unit, photo) -> sirf price daalo. In stock / Out of stock toggle. */
 class StoreProductsFragment : Fragment() {
+    companion object {
+        /** "Add items" tab: catalog se price daalo & add, ya scan / manual. */
+        fun newAddMode() = StoreProductsFragment().apply { arguments = Bundle().apply { putBoolean("add", true) } }
+    }
+    private val addMode get() = arguments?.getBoolean("add") == true
+    private var category = "ALL"
+    private var offset = 0
+    private var loadingMore = false
+    private var endReached = false
+    private lateinit var catAdapter: SimpleAdapter<CatalogItem, com.mohallamart.app.databinding.ItemCatalogAddBinding>
     private var _b: FragmentStoreProductsBinding? = null
     private val b get() = _b!!
     private lateinit var adapter: SimpleAdapter<InventoryItem, ItemInventoryBinding>
@@ -87,6 +99,7 @@ class StoreProductsFragment : Fragment() {
         b.rv.layoutManager = LinearLayoutManager(requireContext())
         b.rv.adapter = adapter
         b.swipe.brand()
+        if (addMode) setupAddMode() else b.addBar.show(false)
         b.btnScan.text = tr("📷 Scan & Add", "📷 स्कैन करें & जोड़ें")
         b.btnManual.text = tr("✍️ No barcode", "✍️ बिना बारकोड")
         b.etSearch.hint = tr("🔍  Search your products", "🔍  अपने प्रोडक्ट खोजें")
@@ -108,9 +121,104 @@ class StoreProductsFragment : Fragment() {
         loadList()
     }
 
+    // ---------------- "Add items" tab ----------------
+    private fun setupAddMode() {
+        b.tvAddTitle.show(true)
+        b.tvAddTitle.text = "➕ " + tr("Add products to your shop", "अपनी दुकान में प्रोडक्ट जोड़ें")
+        b.chipScroll.show(true)
+        b.etSearch.hint = tr("🔍  Search all products (name or brand)", "🔍  सारे प्रोडक्ट खोजें (नाम या ब्रांड)")
+        catAdapter = SimpleAdapter(com.mohallamart.app.databinding.ItemCatalogAddBinding::inflate) { v, item, _ -> bindCatalog(v, item) }
+        val lm = LinearLayoutManager(requireContext())
+        b.rv.layoutManager = lm
+        b.rv.adapter = catAdapter
+        b.rv.addOnScrollListener(object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
+            override fun onScrolled(rv: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) {
+                if (dy > 0 && !loadingMore && !endReached && lm.findLastVisibleItemPosition() >= catAdapter.items.size - 6) loadCatalog(more = true)
+            }
+        })
+        val cats = listOf("ALL") + Categories.all
+        cats.forEach { code ->
+            val chip = com.google.android.material.chip.Chip(requireContext()).apply {
+                text = if (code == "ALL") tr("All", "सभी") else Categories.label(code)
+                isCheckable = true; isChecked = code == "ALL"
+                setOnClickListener {
+                    category = code
+                    for (i in 0 until b.chips.childCount) (b.chips.getChildAt(i) as com.google.android.material.chip.Chip).isChecked = (i == cats.indexOf(code))
+                    loadCatalog(more = false)
+                }
+            }
+            b.chips.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = 8 })
+        }
+    }
+
+    private fun bindCatalog(v: com.mohallamart.app.databinding.ItemCatalogAddBinding, item: CatalogItem) {
+        v.img.loadUrl(item.imageUrl)
+        v.tvName.text = listOfNotNull(item.brand?.takeIf { it.isNotBlank() }, item.name).joinToString(" ")
+        v.tvMeta.text = listOfNotNull(item.unit, if (item.mrp > 0) "MRP ${rupee(item.mrp)}" else null).joinToString(" • ")
+        v.etPrice.hint = "₹ " + tr("Your price (change anytime)", "आपकी कीमत (कभी भी बदलें)")
+        v.etPrice.setText("")
+        v.btnAdd.text = "➕ " + tr("Add", "जोड़ें")
+        v.btnAdd.isEnabled = true
+        v.btnAdd.setOnClickListener {
+            val p = v.etPrice.text.toString().toIntOrNull()
+            val ctx = requireContext()
+            when {
+                p == null || p <= 0 || p > 100000 -> { ctx.toast(tr("Enter your selling price first", "पहले अपनी बिक्री कीमत डालें")); shake(v.etPrice) }
+                item.mrp > 0 && p > item.mrp -> { ctx.toast(tr("Price can't be more than MRP (${rupee(item.mrp)})", "कीमत एमआरपी (${rupee(item.mrp)}) से ज़्यादा नहीं हो सकती")); shake(v.etPrice) }
+                else -> {
+                    v.btnAdd.isEnabled = false
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        apiCall { Net.api.addFromMaster(AddFromMasterIn(item.masterId, p, null)) }
+                            .onSuccess {
+                                if (_b == null) return@onSuccess
+                                v.btnAdd.text = "✅ " + tr("Added", "जुड़ गया")
+                                v.root.animate().alpha(0f).translationX(160f).setDuration(260).withEndAction {
+                                    if (_b != null) {
+                                        catAdapter.items = catAdapter.items.filter { it.masterId != item.masterId }
+                                        b.tvEmpty.show(catAdapter.items.isEmpty())
+                                    }
+                                }.start()
+                                ctx.toast(tr("${item.name} added — see it in the Products tab", "${item.name} जुड़ गया — प्रोडक्ट टैब में देखें"))
+                            }
+                            .onFailure { if (_b != null) { v.btnAdd.isEnabled = true; fail(it) } }
+                    }
+                }
+            }
+        }
+        v.root.alpha = 1f; v.root.translationX = 0f
+    }
+
+    private fun shake(view: View) {
+        view.animate().translationX(14f).setDuration(50).withEndAction {
+            view.animate().translationX(-14f).setDuration(80).withEndAction { view.animate().translationX(0f).setDuration(50).start() }.start()
+        }.start()
+    }
+
+    private fun loadCatalog(more: Boolean) {
+        if (_b == null || loadingMore) return
+        if (!more) { offset = 0; endReached = false }
+        loadingMore = true
+        if (!more && catAdapter.items.isEmpty()) b.swipe.isRefreshing = true
+        viewLifecycleOwner.lifecycleScope.launch {
+            val r = apiCall { Net.api.storeBrowse(query.ifBlank { null }, category.takeIf { it != "ALL" }, offset) }
+            loadingMore = false
+            if (_b == null) return@launch
+            b.swipe.isRefreshing = false
+            r.onSuccess { list ->
+                offset += list.size
+                if (list.size < 60) endReached = true
+                catAdapter.items = if (more) catAdapter.items + list else list
+                if (!more) b.rv.scheduleLayoutAnimation()
+                b.tvEmpty.emptyState("🎉", tr("Nothing more to add here.\nUse Scan or No barcode for other items.", "यहाँ जोड़ने को और कुछ नहीं।\nदूसरे सामान के लिए स्कैन या बिना बारकोड इस्तेमाल करें।"))
+                b.tvEmpty.show(catAdapter.items.isEmpty())
+            }.onFailure { fail(it) }
+        }
+    }
+
     // ---------------- list ----------------
     private fun loadList() {
         if (_b == null) return
+        if (addMode) { loadCatalog(more = false); return }
         if (adapter.items.isEmpty()) b.rv.adapter = skeleton
         b.swipe.isRefreshing = adapter.items.isNotEmpty()
         viewLifecycleOwner.lifecycleScope.launch {
@@ -121,7 +229,7 @@ class StoreProductsFragment : Fragment() {
             r.onSuccess {
                 adapter.items = it
                 b.rv.scheduleLayoutAnimation()
-                b.tvEmpty.emptyState("📦", tr("No products yet.\nScan an item's barcode to add it.", "अभी कोई प्रोडक्ट नहीं।\nसामान का बारकोड स्कैन करके जोड़ें।"))
+                b.tvEmpty.emptyState("📦", tr("No products yet.\nOpen the “Add items” tab to add products.", "अभी कोई प्रोडक्ट नहीं।\n“जोड़ें” टैब खोलकर प्रोडक्ट जोड़ें।"))
                 b.tvEmpty.show(it.isEmpty())
             }.onFailure { fail(it) }
         }

@@ -57,6 +57,7 @@
     <string name="nav_home">Home</string>
     <string name="nav_orders">Orders</string>
     <string name="nav_products">Products</string>
+    <string name="nav_add_items">Add items</string>
     <string name="nav_profile">Profile</string>
     <string name="nav_stores">Shops</string>
     <string name="pay_note">Payment is made on delivery. How would you like to pay?</string>

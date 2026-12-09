@@ -70,6 +70,7 @@ interface ApiService {
     @POST("api/admin/support/{id}/done") suspend fun adminSupportDone(@Path("id") id: Long): OkResponse
     @POST("api/inventory/add") suspend fun addFromMaster(@Body body: AddFromMasterIn): InvRef
     @POST("api/inventory/new-product") suspend fun newProduct(@Body body: NewProductIn): NewProductResponse
+    @GET("api/store/browse") suspend fun storeBrowse(@Query("q") q: String? = null, @Query("category") category: String? = null, @Query("offset") offset: Int = 0, @Query("limit") limit: Int = 60): List<CatalogItem>
     @GET("api/inventory/me") suspend fun myInventory(@Query("q") q: String? = null): List<InventoryItem>
     @PATCH("api/inventory/{id}") suspend fun patchInventory(@Path("id") id: Long, @Body body: InventoryPatchIn): InvRef
     @DELETE("api/inventory/{id}") suspend fun deleteInventory(@Path("id") id: Long): OkResponse

@@ -437,10 +437,24 @@ async def lifespan(app: FastAPI):
         DATABASE_URL, min_size=1, max_size=5, statement_cache_size=0, init=_init_conn
     )
     await ensure_schema(app.state.pool)
+    await seed_catalog_rows(app.state.pool)
     bg_task = asyncio.create_task(_background_loop())
     yield
     bg_task.cancel()
     await app.state.pool.close()
+
+
+async def seed_catalog_rows(p):
+    """Common kirana saman ek baar master catalog me (dobara chalane par kuch nahi badalta)."""
+    try:
+        import seed_catalog
+        async with p.acquire() as c:
+            await c.executemany(
+                """INSERT INTO master_products (barcode, name, brand, unit, category, mrp)
+                   VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (barcode) DO NOTHING""", seed_catalog.ROWS)
+            await c.execute("UPDATE master_products SET mrp=0 WHERE barcode LIKE 'SD%' AND mrp<>0")   # purane seed ka andaza wala MRP hatao
+    except Exception as e:  # noqa
+        print("seed catalog fail:", repr(e))
 
 
 app = FastAPI(title="MohallaMart API", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -1984,6 +1998,54 @@ async def new_product(b: NewProductIn, s=Depends(owner_dep)):
                    ON CONFLICT (store_id, master_product_id) DO UPDATE SET custom_price=EXCLUDED.custom_price, in_stock=TRUE
                    RETURNING id, custom_price, in_stock""", s["id"], m["id"], b.selling_price)
     return {"product": dict(m), "inventory": dict(inv)}
+
+
+@app.get("/api/store/browse")
+async def store_browse(s=Depends(owner_dep), q: Optional[str] = None, category: Optional[str] = None,
+                       limit: int = 60, offset: int = 0):
+    """'Add products' tab: catalog ka wo saman jo is dukaan me abhi nahi hai (photo wale pehle)."""
+    limit = max(1, min(limit, 100)); offset = max(0, offset)
+    args: list = [s["id"]]
+    cond, rank = smart_search(q, "m.name", "m.brand", args)
+    where = ["NOT EXISTS (SELECT 1 FROM store_inventory i WHERE i.store_id=$1 AND i.master_product_id=m.id)", cond]
+    if category and category != "ALL":
+        args.append(category)
+        where.append(f"m.category=${len(args)}")
+    order = f"{rank}, (m.image_url IS NULL), m.id" if (q and q.strip()) else "(m.image_url IS NULL), m.id"
+    async with pool().acquire() as c:
+        rows = await c.fetch(
+            f"""SELECT m.id AS master_id, m.barcode, m.name, m.brand, m.unit, m.category, m.mrp, m.image_url
+                FROM master_products m WHERE {" AND ".join(where)} ORDER BY {order}
+                LIMIT {limit} OFFSET {offset}""", *args)
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/admin/catalog/fetch-images")
+async def admin_fetch_catalog_images(limit: int = 15, admin_uid: int = Depends(admin_dep)):
+    """Bina-photo wale catalog saman ki photo web se laao (SERPER/GOOGLE_CSE/BRAVE key chahiye) aur B2 par rakho."""
+    limit = max(1, min(limit, 40))
+    async with pool().acquire() as c:
+        rows = await c.fetch(
+            "SELECT id, name, brand, unit FROM master_products WHERE image_url IS NULL AND barcode LIKE 'SD%' ORDER BY id LIMIT $1", limit)
+    done = 0
+    stats: list = []
+    async with httpx.AsyncClient(timeout=10, follow_redirects=True) as cl:
+        for r in rows:
+            try:
+                urls = await providers.find_images(cl, f"{r['brand'] or ''} {r['name']} {r['unit']}".strip(), stats)
+            except Exception:
+                urls = []
+            if not urls:
+                continue
+            url = await rehost_image(admin_uid, {"image_url": urls[0], "image_candidates": urls[1:5]})
+            if url:
+                async with pool().acquire() as c:
+                    await c.execute("UPDATE master_products SET image_url=$2 WHERE id=$1 AND image_url IS NULL", r["id"], url)
+                done += 1
+    async with pool().acquire() as c:
+        left = await c.fetchval("SELECT count(*) FROM master_products WHERE image_url IS NULL AND barcode LIKE 'SD%'")
+    return {"filled": done, "tried": len(rows), "still_without_photo": left,
+            "hint": None if done or not rows else "Search key (SERPER_API_KEY / GOOGLE_CSE / BRAVE) set nahi ya photo nahi mili"}
 
 
 @app.get("/api/inventory/me")

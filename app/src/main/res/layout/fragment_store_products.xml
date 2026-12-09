@@ -4,7 +4,18 @@
     android:layout_height="match_parent"
     android:orientation="vertical">
 
+    <TextView
+        android:id="@+id/tvAddTitle"
+        style="@style/MM.Title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="14dp" android:layout_marginRight="14dp"
+        android:layout_marginTop="10dp"
+        android:textSize="18sp"
+        android:visibility="gone" />
+
     <LinearLayout
+        android:id="@+id/addBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
@@ -39,6 +50,22 @@
         android:maxLines="1"
         android:paddingLeft="14dp" android:paddingRight="14dp"
         android:textSize="14sp" />
+
+    <HorizontalScrollView
+        android:id="@+id/chipScroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/chips"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:paddingLeft="12dp" android:paddingRight="12dp" />
+    </HorizontalScrollView>
 
     <FrameLayout
         android:layout_width="match_parent"

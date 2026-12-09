@@ -56,6 +56,7 @@
     <string name="nav_home">होम</string>
     <string name="nav_orders">ऑर्डर</string>
     <string name="nav_products">प्रोडक्ट</string>
+    <string name="nav_add_items">जोड़ें</string>
     <string name="nav_profile">प्रोफ़ाइल</string>
     <string name="nav_stores">दुकानें</string>
     <string name="pay_note">भुगतान डिलीवरी पर होगा। आप कैसे भुगतान करना चाहेंगे?</string>

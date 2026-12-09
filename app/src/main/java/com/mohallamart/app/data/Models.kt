@@ -283,6 +283,18 @@ data class AddFromMasterIn(
     @SerializedName("image_url") val imageUrl: String? = null
 )
 
+/** "Add products" tab: catalog ka saman jo is dukaan me abhi nahi hai. */
+data class CatalogItem(
+    @SerializedName("master_id") val masterId: Long,
+    val barcode: String?,
+    val name: String,
+    val brand: String?,
+    val unit: String?,
+    val category: String?,
+    val mrp: Int,
+    @SerializedName("image_url") val imageUrl: String?
+)
+
 // ===== support =====
 data class SupportIn(
     val category: String,                                   // ORDER | PAYMENT | OTHER

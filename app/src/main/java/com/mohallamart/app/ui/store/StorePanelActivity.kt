@@ -69,6 +69,7 @@ class StorePanelActivity : BaseActivity() {
         b.nav.setOnItemSelectedListener { item ->
             val f: Fragment = when (item.itemId) {
                 R.id.snav_products -> StoreProductsFragment()
+                R.id.snav_add -> StoreProductsFragment.newAddMode()
                 R.id.snav_profile -> StoreProfileFragment()
                 else -> StoreOrdersFragment()
             }
