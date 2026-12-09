@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MohallaMart" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/mm_primary</item>
+        <item name="colorOnPrimary">@android:color/white</item>
+        <item name="colorPrimaryContainer">@color/mm_green_light</item>
+        <item name="colorSecondary">@color/mm_accent</item>
+        <item name="android:windowBackground">@color/mm_bg</item>
+        <item name="android:statusBarColor">@color/mm_primary_dark</item>
+        <item name="android:windowAnimationStyle">@style/MM.WindowAnim</item>
+        <!-- Material3 ka default lavender/purple hata ke app ke hare-safed rang (dialog, bottom bar, bottom sheet) -->
+        <item name="colorSurface">@color/mm_card</item>
+        <item name="colorSurfaceContainer">@color/mm_card</item>
+        <item name="colorSurfaceContainerLow">@color/mm_card</item>
+        <item name="colorSurfaceContainerHigh">@color/mm_card</item>
+        <item name="colorSecondaryContainer">@color/mm_green_light</item>
+        <item name="colorOnSecondaryContainer">@color/mm_primary_dark</item>
+        <item name="colorOnPrimaryContainer">@color/mm_primary_dark</item>
+    </style>
+
+    <!-- Screens ke beech smooth slide -->
+    <style name="MM.WindowAnim" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/slide_in_right</item>
+        <item name="android:activityOpenExitAnimation">@anim/slide_out_left</item>
+        <item name="android:activityCloseEnterAnimation">@anim/slide_in_left</item>
+        <item name="android:activityCloseExitAnimation">@anim/slide_out_right</item>
+    </style>
+
+    <!-- Splash screen: hari gradient, koi action bar nahi -->
+    <style name="Theme.MohallaMart.Splash" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/mm_primary</item>
+        <item name="android:windowBackground">@drawable/bg_splash</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:windowFullscreen">false</item>
+    </style>
+</resources>

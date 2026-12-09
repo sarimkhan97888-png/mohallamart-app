@@ -1,0 +1,47 @@
+# Render Blueprint: Render dashboard -> New -> Blueprint -> is repo ko chuno.
+# Koi .env file nahi. Secret values sirf Render dashboard me bharte hain (sync: false).
+services:
+  - type: web
+    name: mohallamart-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.3
+      - key: JWT_SECRET
+        generateValue: true          # Render khud lamba random secret banata hai
+      - key: ADMIN_EMAILS
+        sync: false                  # admin ke Google email, comma se alag: me@gmail.com,partner@gmail.com
+      - key: DATABASE_URL
+        sync: false                  # Neon connection string, dashboard me khud daalo
+      - key: GOOGLE_CLIENT_ID
+        sync: false                  # Firebase/Google "Web client ID"
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false                  # service-account JSON (optional, push ke liye)
+      # ---- barcode APIs (sab optional; jo key ho wahi lagao) ----
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SERPER_API_KEY
+        sync: false
+      - key: BARCODELOOKUP_KEY
+        sync: false
+      - key: GOUPC_KEY
+        sync: false
+      - key: EANSEARCH_TOKEN
+        sync: false
+      - key: UPCITEMDB_KEY
+        sync: false
+      - key: UPCDATABASE_KEY
+        sync: false
+      - key: SPOONACULAR_KEY
+        sync: false
+      - key: BRAVE_API_KEY
+        sync: false
+      - key: GOOGLE_CSE_KEY
+        sync: false
+      - key: GOOGLE_CSE_CX
+        sync: false

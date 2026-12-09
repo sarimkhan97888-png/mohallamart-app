@@ -1,0 +1,14 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+captures/
+# release keystore kabhi commit mat karna (sirf debug.keystore chalega)
+*.jks
+*.keystore
+!app/debug.keystore
+__pycache__/
+
+# API keys kabhi commit mat karo
+backend/api_keys.env
