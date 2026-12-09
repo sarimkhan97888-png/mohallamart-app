@@ -26,6 +26,23 @@
                 android:textSize="18sp" />
 
             <TextView
+                android:id="@+id/lblName"
+                style="@style/MM.Muted"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp" />
+
+            <EditText
+                android:id="@+id/etName"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_search_white"
+                android:inputType="textCapWords"
+                android:maxLength="150"
+                android:minHeight="48dp"
+                android:padding="12dp" />
+
+            <TextView
                 android:id="@+id/lblPrice"
                 style="@style/MM.Muted"
                 android:layout_width="match_parent"
@@ -117,10 +134,17 @@
                 android:layout_marginTop="4dp"
                 android:textColor="@color/mm_primary" />
 
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/swStock"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:minHeight="48dp" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
+                android:layout_marginTop="12dp"
                 android:orientation="horizontal">
 
                 <com.google.android.material.button.MaterialButton
@@ -140,6 +164,14 @@
                     android:layout_weight="1"
                     app:cornerRadius="14dp" />
             </LinearLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnDelete"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="4dp"
+                android:textColor="#D32F2F" />
         </LinearLayout>
     </ScrollView>
 </FrameLayout>

@@ -439,9 +439,57 @@ async def lifespan(app: FastAPI):
     await ensure_schema(app.state.pool)
     await seed_catalog_rows(app.state.pool)
     bg_task = asyncio.create_task(_background_loop())
+    photo_task = asyncio.create_task(_auto_photo_loop()) if os.environ.get("AUTO_PHOTOS", "1") != "0" else None
     yield
     bg_task.cancel()
+    if photo_task:
+        photo_task.cancel()
     await app.state.pool.close()
+
+
+_WANT_PHOTO: list = []      # browse me dikhe bina-photo items (pehle inki photo laao)
+_PHOTO_TRIED: dict = {}     # master_id -> kitni baar koshish ki (3 se zyada nahi)
+
+
+async def _auto_photo_loop():
+    """Server khud catalog ki photo web se laata rehta hai (dheere-dheere, free Render ko dabaye bina)."""
+    await asyncio.sleep(25)
+    while True:
+        try:
+            async with pool().acquire() as c:
+                uid = await c.fetchval("SELECT id FROM users ORDER BY id LIMIT 1")
+                want = [i for i in _WANT_PHOTO[:30]]
+                del _WANT_PHOTO[:30]
+                rows = []
+                if want:
+                    rows = await c.fetch("SELECT id, name, brand FROM master_products WHERE id = ANY($1::bigint[]) AND image_url IS NULL", want)
+                if len(rows) < 6:
+                    more = await c.fetch(
+                        "SELECT id, name, brand FROM master_products WHERE image_url IS NULL AND (barcode LIKE 'SD%' OR barcode LIKE 'SG%') ORDER BY id LIMIT 60")
+                    seen = {r["id"] for r in rows}
+                    rows = list(rows) + [r for r in more if r["id"] not in seen]
+            rows = [r for r in rows if _PHOTO_TRIED.get(r["id"], 0) < 3][:8]
+            if uid is None or not rows:
+                await asyncio.sleep(120)
+                continue
+            async with httpx.AsyncClient(timeout=10, follow_redirects=True) as cl:
+                for r in rows:
+                    _PHOTO_TRIED[r["id"]] = _PHOTO_TRIED.get(r["id"], 0) + 1
+                    try:
+                        urls = await providers.find_images(cl, f"{r['brand'] or ''} {r['name']}".strip(), [])
+                        url = await rehost_image(uid, {"image_url": urls[0], "image_candidates": urls[1:5]}) if urls else None
+                        if url:
+                            async with pool().acquire() as c:
+                                await c.execute("UPDATE master_products SET image_url=$2 WHERE id=$1 AND image_url IS NULL", r["id"], url)
+                    except Exception:
+                        pass
+                    await asyncio.sleep(1.5)
+            await asyncio.sleep(20)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa
+            print("auto photo loop:", repr(e))
+            await asyncio.sleep(120)
 
 
 async def seed_catalog_rows(p):
@@ -2017,6 +2065,8 @@ async def store_browse(s=Depends(owner_dep), q: Optional[str] = None, category: 
             f"""SELECT m.id AS master_id, m.barcode, m.name, m.brand, m.unit, m.category, m.mrp, m.image_url
                 FROM master_products m WHERE {" AND ".join(where)} ORDER BY {order}
                 LIMIT {limit} OFFSET {offset}""", *args)
+    _WANT_PHOTO.extend(r["master_id"] for r in rows if not r["image_url"])
+    del _WANT_PHOTO[:-300]
     return [dict(r) for r in rows]
 
 
@@ -2112,12 +2162,16 @@ async def my_inventory(s=Depends(owner_dep), q: Optional[str] = None):
 @app.patch("/api/inventory/{inv_id}")
 async def patch_inventory(inv_id: int, b: InventoryPatchIn, s=Depends(owner_dep)):
     data = b.model_dump(exclude_none=True)
+    if "custom_name" in data:
+        data["custom_name"] = data["custom_name"].strip()
+        if len(data["custom_name"]) < 2:
+            raise HTTPException(400, T("bad_name") if "bad_name" in M else "Naam kam se kam 2 akshar ka ho")
     clear = data.pop("clear_stock", False)
     if clear:
         data.pop("stock_qty", None)
         data["stock_qty"] = None
     elif "stock_qty" in data:
-        data["in_stock"] = data["stock_qty"] > 0       # qty 0 ho to in_stock=true nahi ho sakta
+        data["in_stock"] = data["stock_qty"] > 0 and data.get("in_stock", True)   # qty 0 ho to in_stock=true nahi ho sakta
     if data.pop("clear_bulk", False):
         data.pop("bulk_qty", None); data.pop("bulk_price", None)
         data["bulk_qty"] = None; data["bulk_price"] = None

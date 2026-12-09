@@ -237,18 +237,17 @@ class StoreProductsFragment : Fragment() {
 
     private fun bind(v: ItemInventoryBinding, item: InventoryItem) {
         v.img.loadUrl(item.imageUrl)
-        v.tvName.text = item.name
-        v.tvMeta.text = listOfNotNull(item.unit, item.category?.let { Categories.label(it) }).filter { it.isNotBlank() }.joinToString(" • ")
-        v.tvPrice.text = rupee(item.price) + if (item.mrp > 0) tr("   (MRP ${rupee(item.mrp)})", "   (एमआरपी ${rupee(item.mrp)})") else ""
-        val extra = mutableListOf<String>()
-        if (item.stockQty != null) extra += (if (item.lowStock == true) "⚠️ " else "📦 ") + tr("Qty ${item.stockQty}", "मात्रा ${item.stockQty}")
-        if (item.bulkQty != null && item.bulkPrice != null) extra += "🏷️ " + tr("${item.bulkQty} for ${rupee(item.bulkPrice)}", "${item.bulkQty} के ${rupee(item.bulkPrice)}")
-        if (extra.isNotEmpty()) v.tvMeta.text = (v.tvMeta.text.toString() + "\n" + extra.joinToString("   ")).trim()
-        v.swStock.isChecked = item.inStock
-        v.tvStock.text = if (item.inStock) tr("In stock", "स्टॉक में") else tr("Out of stock", "स्टॉक खत्म")
-        v.tvStock.setTextColor(if (item.inStock) Color.parseColor("#6B6B6B") else Color.parseColor("#D32F2F"))
-        v.swStock.setOnClickListener { patch(item.inventoryId, InventoryPatchIn(inStock = v.swStock.isChecked)) }
-        v.btnEdit.setOnClickListener { editPrice(item) }
+        v.img.alpha = if (item.inStock) 1f else 0.45f
+        v.tvName.text = listOfNotNull(item.brand?.takeIf { it.isNotBlank() && !item.name.startsWith(it, true) }, item.name).joinToString(" ")
+        v.tvMeta.text = listOfNotNull(item.unit?.takeIf { it.isNotBlank() }, item.stockQty?.let { tr("Qty $it", "मात्रा $it") }).joinToString(" • ")
+        v.tvPrice.text = rupee(item.price)
+        v.tvStock.text = when {
+            !item.inStock -> "⛔ " + tr("Out of stock", "स्टॉक खत्म")
+            item.lowStock == true -> "⚠️ " + tr("Low stock", "स्टॉक कम")
+            else -> "✅ " + tr("In stock", "स्टॉक में")
+        }
+        v.tvStock.setTextColor(Color.parseColor(if (!item.inStock) "#D32F2F" else if (item.lowStock == true) "#E65100" else "#2E7D32"))
+        v.root.setOnClickListener { editPrice(item) }
         v.root.setOnLongClickListener { confirmDelete(item); true }
     }
 
@@ -263,7 +262,14 @@ class StoreProductsFragment : Fragment() {
     private fun editPrice(item: InventoryItem) {
         val ctx = requireContext()
         val v = com.mohallamart.app.databinding.DialogEditProductBinding.inflate(layoutInflater)
-        v.tvTitle.text = item.name
+        v.tvTitle.text = "✏️ " + tr("Edit product", "प्रोडक्ट बदलें")
+        v.lblName.text = "🏷️ " + tr("Product name", "प्रोडक्ट का नाम")
+        v.etName.setText(item.name)
+        v.swStock.text = tr("Available (In stock)", "उपलब्ध (स्टॉक में)")
+        v.swStock.isChecked = item.inStock
+        v.btnDelete.text = "🗑️ " + tr("Remove from my shop", "मेरी दुकान से हटाएँ")
+        lateinit var dRef: android.app.Dialog
+        v.btnDelete.setOnClickListener { dRef.dismiss(); confirmDelete(item) }
         v.lblPrice.text = "💰 " + tr("Selling price", "बिक्री कीमत")
         v.lblStock.text = "📦 " + tr("Quantity in stock (leave empty = don't track)", "स्टॉक में मात्रा (खाली = गिनती नहीं)")
         v.lblBulk.text = "🏷️ " + tr("Bulk offer (optional)", "बल्क ऑफ़र (वैकल्पिक)")
@@ -288,6 +294,7 @@ class StoreProductsFragment : Fragment() {
         v.etBulkQty.doAfterTextChanged { preview() }; v.etBulkPrice.doAfterTextChanged { preview() }; v.etPrice.doAfterTextChanged { preview() }
         preview()
         val d = android.app.Dialog(ctx)
+        dRef = d
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         d.setContentView(v.root)
         d.window?.apply {
@@ -298,10 +305,12 @@ class StoreProductsFragment : Fragment() {
         v.btnNo.setOnClickListener { d.dismiss() }
         v.btnYes.setOnClickListener {
             val p = v.etPrice.text.toString().toIntOrNull()
+            val newName = v.etName.text.toString().trim()
             val stockTxt = v.etStock.text.toString().trim()
             val stock = stockTxt.toIntOrNull()
             val bq = v.etBulkQty.text.toString().toIntOrNull(); val bp = v.etBulkPrice.text.toString().toIntOrNull()
             when {
+                newName.length < 2 -> ctx.toast(tr("Enter product name", "प्रोडक्ट का नाम डालें"))
                 p == null || p < 0 || p > 100000 -> ctx.toast(tr("Enter a valid price", "सही कीमत डालें"))
                 item.mrp > 0 && p > item.mrp -> ctx.toast(tr("Price can't be more than MRP (${rupee(item.mrp)})", "कीमत एमआरपी (${rupee(item.mrp)}) से ज़्यादा नहीं हो सकती"))
                 stockTxt.isNotEmpty() && stock == null -> ctx.toast(tr("Enter a valid quantity", "सही मात्रा डालें"))
@@ -310,6 +319,8 @@ class StoreProductsFragment : Fragment() {
                 else -> {
                     d.dismiss()
                     patch(item.inventoryId, InventoryPatchIn(
+                        customName = newName.takeIf { it != item.name },
+                        inStock = v.swStock.isChecked.takeIf { it != item.inStock },
                         customPrice = if (p != item.price) p else null,
                         stockQty = stock.takeIf { it != item.stockQty },
                         clearStock = if (stockTxt.isEmpty() && item.stockQty != null) true else null,

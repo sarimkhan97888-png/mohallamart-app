@@ -361,6 +361,7 @@ data class InventoryPatchIn(
     @SerializedName("in_stock") val inStock: Boolean? = null,
     @SerializedName("stock_qty") val stockQty: Int? = null,
     @SerializedName("clear_stock") val clearStock: Boolean? = null,
+    @SerializedName("custom_name") val customName: String? = null,
     @SerializedName("bulk_qty") val bulkQty: Int? = null,
     @SerializedName("bulk_price") val bulkPrice: Int? = null,
     @SerializedName("clear_bulk") val clearBulk: Boolean? = null

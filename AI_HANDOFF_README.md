@@ -94,3 +94,8 @@ Login/approval + email + push · admin panel (approve/reject, users, block/suspe
 - Catalog: `backend/seed_catalog.py` now ~2268 products (old SD codes + SG hashed codes), seeded on startup (ON CONFLICT DO NOTHING). Tune size with `TARGET`.
 - Photos: `POST /api/admin/catalog/fetch-images-all` (background) + `GET /api/admin/catalog/fetch-images-status`; sources Serper/Google CSE/Brave keys, else free Open Food Facts name search.
 - New green basket placeholder drawable (`ic_placeholder`) + cross-fade in `loadUrl`.
+
+## v2.10
+- Shop Products tab: row = photo + name (+price/qty); tap opens edit popup (name, price, qty, in-stock switch, bulk, remove).
+- Server auto-fetches catalog photos in background (`_auto_photo_loop`, disable with AUTO_PHOTOS=0); browse prioritises items on screen.
+- PATCH /api/inventory/{id} accepts custom_name (min 2 chars).
