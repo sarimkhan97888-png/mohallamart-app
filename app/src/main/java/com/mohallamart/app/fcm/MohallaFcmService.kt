@@ -53,6 +53,10 @@ class MohallaFcmService : FirebaseMessagingService() {
                 val i = Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, "admin").addFlags(flags)
                 Notifs.show(this, 5_000_000 + (System.currentTimeMillis() % 100000).toInt(), title, body, Notifs.CH_ORDERS, i)
             }
+            "SUPPORT_REPLY" -> {
+                val i = Intent(this, com.mohallamart.app.ui.SupportActivity::class.java).addFlags(flags)
+                Notifs.show(this, 6_000_000 + (System.currentTimeMillis() % 100000).toInt(), title, body, Notifs.CH_UPDATES, i)
+            }
             else -> { // STORE_APPROVED / STORE_REJECTED
                 val i = Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, "profile").addFlags(flags)
                 Notifs.show(this, 4_000_000, title, body, Notifs.CH_UPDATES, i)

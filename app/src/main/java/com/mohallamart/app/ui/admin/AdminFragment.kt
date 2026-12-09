@@ -254,6 +254,8 @@ class AdminFragment : Fragment() {
         v.btnCall.text = tr("📞 Call", "📞 कॉल")
         v.btnCall.show(!m.userPhone.isNullOrBlank())
         v.btnCall.setOnClickListener { requireContext().dial(m.userPhone) }
+        v.btnReply.text = "✉️ " + tr("Reply to user", "यूज़र को जवाब दें")
+        v.btnReply.setOnClickListener { replyDialog(m) }
         v.btnDone.text = tr("✅ Mark done", "✅ हल हुआ")
         v.btnDone.setOnClickListener {
             v.btnDone.isEnabled = false
@@ -263,6 +265,40 @@ class AdminFragment : Fragment() {
                     .onFailure { v.btnDone.isEnabled = true; if (_b != null) fail(it) }
             }
         }
+    }
+
+    /** Admin jawab likhe -> user ko push + uske support chat me dikhta hai. */
+    private fun replyDialog(m: SupportRow) {
+        val ctx = requireContext()
+        val et = android.widget.EditText(ctx).apply {
+            hint = tr("Write your reply…", "अपना जवाब लिखें…")
+            minLines = 3; maxLines = 6
+            filters = arrayOf(android.text.InputFilter.LengthFilter(1000))
+            setPadding(40, 30, 40, 30)
+            setBackgroundResource(com.mohallamart.app.R.drawable.bg_search_white)
+        }
+        val box = android.widget.FrameLayout(ctx).apply { setPadding(48, 8, 48, 0); addView(et) }
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+            .setTitle("✉️ " + (m.userName ?: ""))
+            .setMessage(m.message)
+            .setView(box)
+            .setPositiveButton(tr("Send reply", "जवाब भेजें")) { _, _ ->
+                val t = et.text.toString().trim()
+                if (t.length < 2) { ctx.toast(tr("Write a reply first", "पहले जवाब लिखें")); return@setPositiveButton }
+                viewLifecycleOwner.lifecycleScope.launch {
+                    apiCall { Net.api.adminSupportReply(m.id, com.mohallamart.app.data.SupportReplyIn(t)) }
+                        .onSuccess {
+                            if (_b != null) {
+                                ctx.toast(tr("Reply sent ✅", "जवाब भेज दिया ✅"))
+                                supportAdapter.items = supportAdapter.items.filter { x -> x.id != m.id }
+                                empty(supportAdapter.items.isEmpty(), tr("No open messages 🎉", "कोई खुला संदेश नहीं 🎉"))
+                            }
+                        }
+                        .onFailure { if (_b != null) fail(it) }
+                }
+            }
+            .setNegativeButton(tr("Cancel", "रद्द करें"), null)
+            .show()
     }
 
     override fun onDestroyView() {

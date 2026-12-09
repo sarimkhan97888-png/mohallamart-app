@@ -60,11 +60,13 @@ interface ApiService {
     @GET("api/store/me") suspend fun myStore(): StoreInfo
     @PATCH("api/store/me") suspend fun updateStore(@Body body: StoreUpdateIn): StoreInfo
 
+    @GET("health") suspend fun health(): okhttp3.ResponseBody
     @GET("api/products/barcode/{code}") suspend fun byBarcode(@Path("code") code: String): BarcodeResponse
     @GET("api/products/suggest") suspend fun suggestProducts(@Query("q") q: String): List<MasterProduct>
     @POST("api/support") suspend fun sendSupport(@Body body: SupportIn): SupportMsg
     @GET("api/support/mine") suspend fun mySupport(): List<SupportMsg>
     @GET("api/admin/support") suspend fun adminSupport(@Query("status") status: String = "OPEN"): List<SupportRow>
+    @POST("api/admin/support/{id}/reply") suspend fun adminSupportReply(@Path("id") id: Long, @Body body: SupportReplyIn): OkResponse
     @POST("api/admin/support/{id}/done") suspend fun adminSupportDone(@Path("id") id: Long): OkResponse
     @POST("api/inventory/add") suspend fun addFromMaster(@Body body: AddFromMasterIn): InvRef
     @POST("api/inventory/new-product") suspend fun newProduct(@Body body: NewProductIn): NewProductResponse

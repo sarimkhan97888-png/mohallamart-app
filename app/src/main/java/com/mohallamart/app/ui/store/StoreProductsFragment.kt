@@ -91,7 +91,10 @@ class StoreProductsFragment : Fragment() {
         b.btnManual.text = tr("✍️ No barcode", "✍️ बिना बारकोड")
         b.etSearch.hint = tr("🔍  Search your products", "🔍  अपने प्रोडक्ट खोजें")
         b.swipe.setOnRefreshListener { loadList() }
-        b.btnScan.setOnClickListener { scanLauncher.launch(Intent(requireContext(), ScannerActivity::class.java)) }
+        b.btnScan.setOnClickListener {
+            // Render free server so jata hai: scan ke dauran use jaga do (jawab ignore)
+            viewLifecycleOwner.lifecycleScope.launch { runCatching { Net.api.health().close() } }
+            scanLauncher.launch(Intent(requireContext(), ScannerActivity::class.java)) }
         b.btnManual.setOnClickListener { showAddDialog("MM" + System.currentTimeMillis(), null, null, false, null) }
         com.mohallamart.app.util.VoiceSearch.attach(b.etSearch) { voice.launch(it) }
         b.etSearch.doAfterTextChanged { t ->

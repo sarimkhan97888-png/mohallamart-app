@@ -48,6 +48,13 @@ class SupportActivity : BaseActivity() {
     private var sending = false
     private var lastPanel: (() -> Unit)? = null
     private var showingSuggestions = false
+    private var writeMode = false
+    private var writeCategory = "OTHER"
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+        imm.hideSoftInputFromWindow(b.etInput.windowToken, 0)
+    }
 
     private class Pending(val category: String, val message: String, val orderCode: String?, val tip: String?)
 
@@ -72,7 +79,7 @@ class SupportActivity : BaseActivity() {
 
         b.tvHeader.text = tr("Support", "सहायता")
         b.tvSub.text = tr("We reply to your message soon", "हम जल्द आपके संदेश का जवाब देंगे")
-        b.etInput.hint = tr("Or type your problem here…", "या अपनी समस्या यहाँ लिखें…")
+        b.etInput.hint = tr("Type your problem here…", "अपनी समस्या यहाँ लिखें…")
         b.tvHelpMail.text = tr("📧 For more help, email us at ${mail()}", "📧 और मदद के लिए हमें ${mail()} पर ईमेल करें")
         b.tvHelpMail.setOnClickListener { openMail() }
 
@@ -81,7 +88,6 @@ class SupportActivity : BaseActivity() {
         b.rvChat.itemAnimator = androidx.recyclerview.widget.DefaultItemAnimator()
 
         b.btnSend.setOnClickListener { onTyped() }
-        b.etInput.doAfterTextChanged { t -> suggestFor(t?.toString().orEmpty()) }
 
         lifecycleScope.launch {
             // purane messages + recent orders (chat ke upar)
@@ -93,6 +99,7 @@ class SupportActivity : BaseActivity() {
                     old.forEach { m ->
                         val st = if (m.status == "DONE") tr("✅ Resolved", "✅ हल हुआ") else tr("⏳ Open", "⏳ खुला")
                         chat.add(Msg.User(m.message + "\n\n" + st + " • " + m.createdAt.prettyTime()))
+                        if (!m.adminReply.isNullOrBlank()) chat.add(Msg.Bot("💬 " + tr("Reply from our team:", "हमारी टीम का जवाब:") + "\n" + m.adminReply))
                     }
                     chat.add(Msg.Note(tr("— new chat —", "— नई चैट —")))
                 }
@@ -149,8 +156,14 @@ class SupportActivity : BaseActivity() {
     // ---------------- flow ----------------
     private fun showTopics() {
         level = 0
-        val list = SupportCatalog.topics.filter { it.code != "SHOP" || isShopkeeper }
-        val panel = { showReplies(list.map { t -> t.label to { onTopic(t) } }) }
+        writeMode = false
+        b.inputBar.show(false)
+        hideKeyboard()
+        val list = SupportCatalog.topics.filter { it.code != "OTHER" && (it.code != "SHOP" || isShopkeeper) }
+        val panel = {
+            showReplies(list.map { t -> t.label to { onTopic(t) } } +
+                (tr("✍️  My problem is not listed — message us", "✍️  मेरी समस्या यहाँ नहीं है — हमें लिखें") to { startWrite("OTHER") }))
+        }
         lastPanel = panel; panel()
     }
 
@@ -159,29 +172,48 @@ class SupportActivity : BaseActivity() {
         showReplies(emptyList())
         userSay(t.label)
         lifecycleScope.launch {
-            if (t.code == "OTHER") botSay(tr("Pick one, or just type your message below 👇", "एक चुनें, या नीचे अपना संदेश लिख दें 👇"))
-            else botSay(tr("Choose what matches your problem:", "जो आपकी समस्या से मेल खाए वह चुनें:"))
+            botSay(tr("Tap the one that matches your problem — you'll get the answer right here:", "जो आपकी समस्या से मेल खाए उस पर दबाएँ — जवाब यहीं मिल जाएगा:"))
             val items = SupportCatalog.forTopic(t.code).map { p -> p.text to { onPreset(p) } } +
+                (tr("✍️  Not listed — message us", "✍️  यहाँ नहीं है — हमें लिखें") to { startWrite(t.code) }) +
                 (tr("⬅️  Back to topics", "⬅️  वापस विषयों पर") to { level = 0; showTopics() })
             lastPanel = { showReplies(items) }; showReplies(items)
         }
     }
 
+    /** Taiyaar msg dabane par seedha jawab (team ko kuch nahi jata). */
     private fun onPreset(p: Preset) {
         showReplies(emptyList())
         userSay(p.text)
         lifecycleScope.launch {
-            if (p.needsOrder && recentOrders.isNotEmpty()) {
-                botSay(tr("Which order is this about?", "यह किस ऑर्डर के बारे में है?"))
-                val items = recentOrders.map { code -> "🧾 $code" to { confirm(Pending(p.topic, p.en, code, p.tip)) } } +
-                    (tr("Not about a specific order", "किसी खास ऑर्डर के बारे में नहीं") to { confirm(Pending(p.topic, p.en, null, p.tip)) })
-                showReplies(items)
-            } else confirm(Pending(p.topic, p.en, null, p.tip))
+            botSay("💡 " + p.tip)
+            val again = lastPanel
+            showReplies(listOf(
+                tr("✅  Got it, thanks", "✅  समझ गया, धन्यवाद") to { level = 0; showTopics() },
+                tr("↩️  See other problems of this topic", "↩️  इसी विषय की और समस्याएँ") to { again?.invoke() ?: showTopics() },
+                tr("✍️  Still need help — message us", "✍️  फिर भी मदद चाहिए — हमें लिखें") to { startWrite(p.topic) }
+            ), primaryFirst = true)
+        }
+    }
+
+    /** Apna message likho -> team ko jata hai, jawab yahin + notification me aata hai. */
+    private fun startWrite(category: String) {
+        level = 1
+        writeMode = true
+        writeCategory = category
+        showReplies(emptyList())
+        userSay(tr("✍️ I want to message the team", "✍️ मैं टीम को संदेश लिखना चाहता/चाहती हूँ"))
+        lifecycleScope.launch {
+            botSay(tr("Write your problem below and tap send. Mention your order number if it is about an order. Our team will reply here and send you a notification.",
+                "अपनी समस्या नीचे लिखकर भेजें। ऑर्डर से जुड़ी हो तो ऑर्डर नंबर लिखें। हमारी टीम यहीं जवाब देगी और आपको नोटिफ़िकेशन आएगा।"))
+            b.inputBar.show(true)
+            b.etInput.requestFocus()
+            showReplies(listOf(tr("⬅️  Back to topics", "⬅️  वापस विषयों पर") to { level = 0; showTopics() }))
         }
     }
 
     private fun confirm(pd: Pending) {
         showReplies(emptyList())
+        if (pd.message.isNotBlank() && writeMode) { send(pd); return }
         lifecycleScope.launch {
             if (pd.orderCode != null) userSay("🧾 ${pd.orderCode}")
             val tip = pd.tip?.let { "💡 $it\n\n" } ?: ""
@@ -201,8 +233,9 @@ class SupportActivity : BaseActivity() {
             val ld = com.mohallamart.app.util.Loading.show(this@SupportActivity, tr("Sending…", "भेज रहे हैं…"))
             val r = try { apiCall { Net.api.sendSupport(SupportIn(pd.category, pd.orderCode, pd.message)) } } finally { ld.dismiss(); sending = false }
             r.onSuccess {
-                botSay(tr("✅ Done! Your message is saved and sent to our team. We will look into it and get back to you soon.",
-                    "✅ हो गया! आपका संदेश सेव होकर हमारी टीम को पहुँच गया। हम जल्द देखकर आपसे संपर्क करेंगे।"))
+                writeMode = false; b.inputBar.show(false); hideKeyboard()
+                botSay(tr("✅ Sent! Our team will read it and reply here — you'll also get a notification.",
+                    "✅ भेज दिया! हमारी टीम पढ़कर यहीं जवाब देगी — आपको नोटिफ़िकेशन भी आएगा।"))
                 showReplies(listOf(
                     tr("💬  Another problem", "💬  कोई और समस्या") to { showTopics() },
                     tr("📧  Email us too", "📧  ईमेल भी करें") to { openMail() }
@@ -231,13 +264,13 @@ class SupportActivity : BaseActivity() {
     private fun onTyped() {
         val txt = b.etInput.text.toString().trim()
         if (sending) return
+        if (!writeMode) { startWrite("OTHER"); return }
         if (txt.length < 5) { toast(tr("Please write at least 5 characters", "कृपया कम से कम 5 अक्षर लिखें")); return }
         b.etInput.setText("")
-        val best = SupportCatalog.match(txt, 1).firstOrNull()?.takeIf { SupportCatalog.score(txt, it) >= 2 }
         val code = Regex("ORD-\\d{3,10}", RegexOption.IGNORE_CASE).find(txt)?.value?.uppercase()
         showReplies(emptyList())
         userSay(txt)
-        confirm(Pending(best?.topic ?: "OTHER", txt, code, best?.tip))
+        send(Pending(writeCategory, txt, code, null))
     }
 
     /** mailto khole; mail app na ho to address copy. */

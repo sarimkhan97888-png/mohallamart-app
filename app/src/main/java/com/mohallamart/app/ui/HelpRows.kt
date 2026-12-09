@@ -45,6 +45,51 @@ object HelpRows {
         }
     }
 
+    /** Shop panel ke tools: 2-2 ke tiles (bada icon + naam), upar hi dikhte hain, bounce-in animation ke saath. */
+    fun renderGrid(box: LinearLayout, rows: List<Row>) {
+        val ctx = box.context
+        val d = ctx.resources.displayMetrics.density
+        fun dp(x: Int) = (x * d).toInt()
+        box.removeAllViews()
+        box.orientation = LinearLayout.VERTICAL
+        rows.chunked(2).forEachIndexed { ri, pair ->
+            val line = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            pair.forEachIndexed { ci, r ->
+                val tile = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = android.view.Gravity.CENTER_HORIZONTAL
+                    setPadding(dp(10), dp(14), dp(10), dp(14))
+                    setBackgroundResource(com.mohallamart.app.R.drawable.bg_row)
+                    elevation = dp(2).toFloat()
+                    isClickable = true; isFocusable = true
+                    setOnClickListener { v ->
+                        v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(70).withEndAction {
+                            v.animate().scaleX(1f).scaleY(1f).setDuration(110).start(); r.go()
+                        }.start()
+                    }
+                }
+                tile.addView(android.widget.TextView(ctx).apply { text = r.icon; textSize = 30f; gravity = android.view.Gravity.CENTER })
+                tile.addView(android.widget.TextView(ctx).apply {
+                    text = r.title; textSize = 14f; setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setTextColor(ctx.getColor(com.mohallamart.app.R.color.mm_text)); gravity = android.view.Gravity.CENTER
+                    setPadding(0, dp(6), 0, 0)
+                })
+                tile.addView(android.widget.TextView(ctx).apply {
+                    text = r.sub; textSize = 11f; maxLines = 2; gravity = android.view.Gravity.CENTER
+                    setTextColor(ctx.getColor(com.mohallamart.app.R.color.mm_muted))
+                })
+                line.addView(tile, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                    marginStart = if (ci == 1) dp(5) else 0; marginEnd = if (ci == 0) dp(5) else 0
+                })
+                tile.alpha = 0f; tile.scaleX = 0.8f; tile.scaleY = 0.8f
+                tile.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(70L * (ri * 2 + ci)).setDuration(280)
+                    .setInterpolator(android.view.animation.OvershootInterpolator()).start()
+            }
+            if (pair.size == 1) line.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dp(5) })
+            box.addView(line, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+        }
+    }
+
     private fun info(ctx: Context, page: String) =
         ctx.startActivity(Intent(ctx, InfoActivity::class.java).putExtra(InfoActivity.EXTRA_PAGE, page))
 }

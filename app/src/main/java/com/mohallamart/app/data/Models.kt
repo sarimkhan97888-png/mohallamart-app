@@ -296,7 +296,8 @@ data class SupportMsg(
     @SerializedName("order_code") val orderCode: String?,
     val message: String,
     val status: String,                                     // OPEN | DONE
-    @SerializedName("created_at") val createdAt: String?
+    @SerializedName("created_at") val createdAt: String?,
+    @SerializedName("admin_reply") val adminReply: String? = null
 )
 
 data class SupportRow(
@@ -308,8 +309,10 @@ data class SupportRow(
     @SerializedName("created_at") val createdAt: String?,
     @SerializedName("user_name") val userName: String?,
     @SerializedName("user_email") val userEmail: String?,
-    @SerializedName("user_phone") val userPhone: String?
+    @SerializedName("user_phone") val userPhone: String?,
+    @SerializedName("admin_reply") val adminReply: String? = null
 )
+data class SupportReplyIn(val text: String)
 
 data class NewProductIn(
     val barcode: String,

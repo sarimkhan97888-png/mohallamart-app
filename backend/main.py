@@ -172,6 +172,8 @@ M = {
  "mail_rejected_s": ("Update on your shop request - MohallaMart", "आपके दुकान अनुरोध की जानकारी - MohallaMart"),
  "mail_rejected_b": ("Hello {owner},\n\nYour shop request \"{shop}\" could not be approved.\nReason: {reason}\n\nYou can fix this and send the request again from the app (Profile -> Request again).\n\n- Team MohallaMart",
                      "नमस्ते {owner},\n\nआपकी दुकान \"{shop}\" का अनुरोध मंज़ूर नहीं हो सका।\nकारण: {reason}\n\nआप इसे ठीक करके ऐप (प्रोफ़ाइल -> दोबारा अनुरोध करें) से फिर भेज सकते हैं।\n\n- टीम MohallaMart"),
+ "support_reply_t": ("💬 Reply from MohallaMart support", "💬 मोहल्लामार्ट सपोर्ट का जवाब"),
+ "support_reply_b": ("{text}", "{text}"),
  "admin_support_t": ("💬 New support message", "💬 नया सपोर्ट संदेश"),
  "admin_support_b": ("{who}: {text}", "{who}: {text}"),
  # ---- push notifications (title _t, body _b) ----
@@ -310,6 +312,8 @@ CREATE TABLE IF NOT EXISTS support_messages (
     status      VARCHAR(10) NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','DONE')),
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE support_messages ADD COLUMN IF NOT EXISTS admin_reply TEXT;
+ALTER TABLE support_messages ADD COLUMN IF NOT EXISTS replied_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_support_user ON support_messages (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_support_status ON support_messages (status, created_at DESC);
 ALTER TABLE support_messages DROP CONSTRAINT IF EXISTS support_messages_category_check;
@@ -2434,7 +2438,7 @@ async def support_send(b: SupportIn, bg: BackgroundTasks, uid: int = Depends(uid
 async def support_mine(uid: int = Depends(uid_dep)):
     async with pool().acquire() as c:
         rows = await c.fetch(
-            """SELECT id, category, order_code, message, status, created_at FROM support_messages
+            """SELECT id, category, order_code, message, status, created_at, admin_reply, replied_at FROM support_messages
                WHERE user_id=$1 ORDER BY created_at DESC LIMIT 20""", uid)
     return [dict(r) for r in rows]
 
@@ -2605,11 +2609,28 @@ async def admin_support(status: str = Query(default="OPEN", pattern="^(OPEN|DONE
                         limit: int = Query(default=100, ge=1, le=300), _=Depends(admin_dep)):
     async with pool().acquire() as c:
         rows = await c.fetch(
-            """SELECT m.id, m.category, m.order_code, m.message, m.status, m.created_at,
+            """SELECT m.id, m.category, m.order_code, m.message, m.status, m.created_at, m.admin_reply,
                       u.name AS user_name, u.email AS user_email, u.phone AS user_phone
                FROM support_messages m JOIN users u ON u.id=m.user_id
                WHERE m.status=$1 ORDER BY m.created_at DESC LIMIT $2""", status, limit)
     return [dict(r) for r in rows]
+
+
+class SupportReplyIn(Strict):
+    text: str = Field(min_length=2, max_length=1000)
+
+
+@app.post("/api/admin/support/{msg_id}/reply")
+async def admin_support_reply(msg_id: int, b: SupportReplyIn, bg: BackgroundTasks, _=Depends(admin_dep)):
+    """Admin app se jawab: user ko push + support chat me dikhta hai; message DONE ho jata hai."""
+    async with pool().acquire() as c:
+        row = await c.fetchrow(
+            """UPDATE support_messages SET admin_reply=$2, replied_at=now(), status='DONE'
+               WHERE id=$1 RETURNING user_id""", msg_id, b.text.strip())
+    if not row:
+        raise HTTPException(404, T("support_not_found"))
+    bg.add_task(push, row["user_id"], "SUPPORT_REPLY", "support_reply", text=b.text.strip()[:140])
+    return {"ok": True}
 
 
 @app.post("/api/admin/support/{msg_id}/done")

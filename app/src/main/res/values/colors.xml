@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="mm_primary">#E23744</color>
-    <color name="mm_primary_dark">#B71F2E</color>
-    <color name="mm_accent">#FC8019</color>
-    <color name="mm_bg">#F4F4F6</color>
+    <color name="mm_primary">#1B8A3E</color>
+    <color name="mm_primary_dark">#136B2E</color>
+    <color name="mm_accent">#FF9800</color>
+    <color name="mm_bg">#F6F8F6</color>
     <color name="mm_card">#FFFFFF</color>
     <color name="mm_text">#1C1C1C</color>
     <color name="mm_muted">#6B6B6B</color>
     <color name="mm_red">#D32F2F</color>
-    <color name="mm_green_light">#FDECEE</color>
+    <color name="mm_green_light">#E6F4EA</color>
     <color name="mm_success">#1BA672</color>
 </resources>

@@ -49,7 +49,7 @@ class StoreProfileFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         HelpRows.render(b.helpBox)
-        HelpRows.renderRows(b.toolsBox, listOf(
+        HelpRows.renderGrid(b.toolsBox, listOf(
             Row("📒", tr("Khata Book", "खाता-बुक"), tr("Customers' credit (udhaar) & payments", "ग्राहकों का उधार और भुगतान")) {
                 startActivity(Intent(requireContext(), StoreKhataActivity::class.java)) },
             Row("📊", tr("Daily accounts", "रोज़ का हिसाब"), tr("Sales, cash vs online vs khata, top items", "बिक्री, कैश / ऑनलाइन / खाता, टॉप सामान")) {

@@ -321,7 +321,7 @@ def merge(results: list) -> Optional[dict]:
 async def lookup(code: str, stats: Optional[list] = None) -> Optional[dict]:
     """Sab APIs ek saath -> merge. Naam na mile to Gemini (AI + web search). Photo na mile to image search."""
     stats = stats if stats is not None else []
-    async with httpx.AsyncClient(timeout=8, headers={"User-Agent": UA}) as cl:
+    async with httpx.AsyncClient(timeout=8, follow_redirects=True, headers={"User-Agent": UA}) as cl:
         variants = code_variants(code)
         jobs = [_safe(n, fn, cl, v, stats) for v in variants for n, fn in PROVIDERS]
         results = await asyncio.gather(*jobs)

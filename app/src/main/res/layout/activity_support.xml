@@ -78,6 +78,8 @@
     </ScrollView>
 
     <LinearLayout
+        android:id="@+id/inputBar"
+        android:visibility="gone"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="#FFFFFF"

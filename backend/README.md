@@ -14,3 +14,8 @@
 - Daily report: sirf email jaane ke baad "sent" mark; forced report nightly ko nahi rokta
 - Owner block => dukaan bhi suspend/band; qty 0 par in_stock=true nahi; bulk price validation
 - UI: Zomato-style red theme (colors.xml, header, search, cards)
+
+## v2.7
+- Support: preset par seedha jawab; "Other" par likho -> team; admin `POST /api/admin/support/{id}/reply` (user ko push + chat me jawab)
+- Barcode: providers me redirect follow, server warm-up ping, saaf error messages
+- Theme wapas green; shop panel me tools upar tiles me; naya bottom nav
