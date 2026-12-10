@@ -200,7 +200,7 @@ object SupportCatalog {
         if (toks.isEmpty()) return emptyList()
         return presets.map { pr ->
             val hay = (pr.words + " " + pr.en + " " + pr.hi).lowercase().split(Regex("[^\\p{L}\\p{N}]+")).toSet()
-            pr to toks.count { it in hay }                 
+            pr to toks.count { it in hay }                 // poore shabd ka match (substring nahi)
         }.filter { it.second > 0 }.sortedByDescending { it.second }.take(limit).map { it.first }
     }
 }

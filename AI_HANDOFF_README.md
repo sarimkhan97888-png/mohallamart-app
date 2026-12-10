@@ -104,3 +104,8 @@ Login/approval + email + push · admin panel (approve/reject, users, block/suspe
 - Add-items tab: tap product -> popup (name, price, qty) -> Add. `POST /api/inventory/add` accepts custom_name, stock_qty.
 - Catalog has ~590 unbranded loose items (dal, rice, atta, masale, dry fruits), total ~2850.
 - Search: 1-2 letters = word-prefix match (r -> rice, ragi); "rice" pulls related (chawal, basmati, poha...).
+
+## v2.12 - catalog photos: download once, stored in B2 (never in the DB)
+- `save_catalog_photo(master_id, urls, uid)` downloads once (<=60KB, 480px JPEG), uploads to B2, sets master_products.image_url='/img/<key>'. Already-filled rows are never fetched again. B2 not configured = nothing saved (no hotlinks).
+- /img/ is a 302 to a locally signed URL (no B2 API call); files carry `Cache-Control: immutable`, and the app (Glide) caches by URL, so B2 is hit about once per device per photo.
+- New free source: Open Food Facts Search-a-licious (`off_sal`).

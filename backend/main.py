@@ -447,6 +447,31 @@ async def lifespan(app: FastAPI):
     await app.state.pool.close()
 
 
+async def save_catalog_photo(master_id: int, urls: list, uid: Optional[int] = None) -> bool:
+    """Photo EK baar download -> chhoti JPEG (<=60KB) -> B2 par (database me nahi). image_url=/img/<key> master me save,
+    isliye dobara kabhi download/upload nahi hota. B2 na ho to kuch nahi karta (bahari link nahi lagata)."""
+    if not urls or not storage.is_ready():
+        return False
+    res = await providers.fetch_small_image(urls[0], urls[1:6], max_out=60_000, px=480)
+    if not res:
+        return False
+    data, mime = res
+    file_key = f"{uuid.uuid4().hex}.jpg"
+    try:
+        await run_in_threadpool(storage.upload_bytes, file_key, data, mime)
+    except Exception as e:  # noqa
+        print("catalog photo B2 fail:", repr(e))
+        return False
+    async with pool().acquire() as c:
+        if uid is None:
+            uid = await c.fetchval("SELECT id FROM users ORDER BY id LIMIT 1")
+        async with c.transaction():
+            if uid is not None:
+                await c.execute("INSERT INTO images (user_id, file_key) VALUES ($1,$2)", uid, file_key)
+            done = await c.execute("UPDATE master_products SET image_url=$2 WHERE id=$1 AND image_url IS NULL", master_id, f"/img/{file_key}")
+    return True
+
+
 _WANT_PHOTO: list = []      # browse me dikhe bina-photo items (pehle inki photo laao)
 _PHOTO_TRIED: dict = {}     # master_id -> kitni baar koshish ki (3 se zyada nahi)
 
@@ -477,13 +502,10 @@ async def _auto_photo_loop():
                     _PHOTO_TRIED[r["id"]] = _PHOTO_TRIED.get(r["id"], 0) + 1
                     try:
                         urls = await providers.find_images(cl, f"{r['brand'] or ''} {r['name']}".strip(), [])
-                        url = await rehost_image(uid, {"image_url": urls[0], "image_candidates": urls[1:5]}) if urls else None
-                        if url:
-                            async with pool().acquire() as c:
-                                await c.execute("UPDATE master_products SET image_url=$2 WHERE id=$1 AND image_url IS NULL", r["id"], url)
+                        await save_catalog_photo(r["id"], urls, uid)
                     except Exception:
                         pass
-                    await asyncio.sleep(1.5)
+                    await asyncio.sleep(1.0)
             await asyncio.sleep(20)
         except asyncio.CancelledError:
             raise
@@ -628,6 +650,16 @@ async def on_validation_error(request: Request, exc: RequestValidationError):
 @app.get("/")
 async def root():
     return {"app": "MohallaMart", "ok": True}
+
+
+@app.get("/api/health")
+async def api_health():
+    return {"ok": True}
+
+
+@app.get("/api/admin/keepalive")
+async def admin_keepalive():
+    return {"status": "alive"}
 
 
 @app.get("/health")
@@ -2100,10 +2132,7 @@ async def admin_fetch_catalog_images(limit: int = 15, admin_uid: int = Depends(a
                 urls = []
             if not urls:
                 continue
-            url = await rehost_image(admin_uid, {"image_url": urls[0], "image_candidates": urls[1:5]})
-            if url:
-                async with pool().acquire() as c:
-                    await c.execute("UPDATE master_products SET image_url=$2 WHERE id=$1 AND image_url IS NULL", r["id"], url)
+            if await save_catalog_photo(r["id"], urls, admin_uid):
                 done += 1
     async with pool().acquire() as c:
         left = await c.fetchval("SELECT count(*) FROM master_products WHERE image_url IS NULL AND (barcode LIKE 'SD%' OR barcode LIKE 'SG%')")
@@ -2131,10 +2160,7 @@ async def admin_fetch_images_all(admin_uid: int = Depends(admin_dep)):
                     _IMG_JOB["tried"] += 1
                     try:
                         urls = await providers.find_images(cl, f"{r['brand'] or ''} {r['name']}".strip(), [])
-                        url = await rehost_image(admin_uid, {"image_url": urls[0], "image_candidates": urls[1:5]}) if urls else None
-                        if url:
-                            async with pool().acquire() as c:
-                                await c.execute("UPDATE master_products SET image_url=$2 WHERE id=$1 AND image_url IS NULL", r["id"], url)
+                        if await save_catalog_photo(r["id"], urls, admin_uid):
                             _IMG_JOB["filled"] += 1
                     except Exception:
                         pass

@@ -369,6 +369,13 @@ async def find_images(cl, query: str, stats: Optional[list] = None) -> list:
                          headers={"X-Subscription-Token": k, "Accept": "application/json"})
         return [((x.get("properties") or {}).get("url")) for x in (r.json().get("results") or [])] if r.status_code == 200 else []
 
+    async def off_sal():  # Open Food Facts ka naya fast search (free, key nahi)
+        r = await cl.get("https://search.openfoodfacts.org/search",
+                         params={"q": query, "page_size": 8, "langs": "en", "fields": "code,product_name,image_front_url,image_url"})
+        if r.status_code != 200:
+            return []
+        return [(x.get("image_front_url") or x.get("image_url")) for x in (r.json().get("hits") or [])]
+
     async def off_search():  # free, key nahi chahiye
         r = await cl.get("https://world.openfoodfacts.org/cgi/search.pl",
                          params={"search_terms": query, "search_simple": 1, "action": "process", "json": 1,
@@ -378,7 +385,7 @@ async def find_images(cl, query: str, stats: Optional[list] = None) -> list:
             return []
         return [(x.get("image_front_url") or x.get("image_front_small_url")) for x in (r.json().get("products") or [])]
 
-    for name, fn in (("serper", serper), ("google_cse", gcse), ("brave", brave), ("off_search", off_search)):
+    for name, fn in (("serper", serper), ("google_cse", gcse), ("brave", brave), ("off_sal", off_sal), ("off_search", off_search)):
         try:
             urls = await asyncio.wait_for(fn(), timeout=9)
         except Exception as e:
@@ -424,7 +431,7 @@ async def _download(url: str, max_bytes=3_000_000) -> Optional[bytes]:
     return None
 
 
-def _shrink(data: bytes, max_out=140_000) -> Optional[tuple]:
+def _shrink(data: bytes, max_out=140_000, px=600) -> Optional[tuple]:
     """Photo ko JPEG me badal ke <=140KB karo (Pillow chahiye). (bytes, mime) ya None."""
     try:
         from PIL import Image
@@ -442,7 +449,7 @@ def _shrink(data: bytes, max_out=140_000) -> Optional[tuple]:
             im = bg
         else:
             im = im.convert("RGB")
-        im.thumbnail((600, 600))
+        im.thumbnail((px, px))
         for q in (85, 75, 65, 55, 45):
             out = io.BytesIO()
             im.save(out, "JPEG", quality=q, optimize=True)
@@ -453,7 +460,7 @@ def _shrink(data: bytes, max_out=140_000) -> Optional[tuple]:
         return None
 
 
-async def fetch_small_image(url: str, extra_candidates: Optional[list] = None) -> Optional[tuple]:
+async def fetch_small_image(url: str, extra_candidates: Optional[list] = None, max_out=140_000, px=600) -> Optional[tuple]:
     """url (aur fallback candidates) me se pehli achhi photo download karke chhoti JPEG banao."""
     for u in [url] + list(extra_candidates or []):
         if not https_url(u):
@@ -463,7 +470,7 @@ async def fetch_small_image(url: str, extra_candidates: Optional[list] = None) -
         except Exception:
             raw = None
         if raw and len(raw) > 2000:
-            res = await asyncio.to_thread(_shrink, raw)
+            res = await asyncio.to_thread(_shrink, raw, max_out, px)
             if res:
                 return res
     return None

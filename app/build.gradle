@@ -15,7 +15,7 @@ def pick = { String k, String d ->
     def p = project.findProperty(k)
     return (p != null && !p.toString().trim().isEmpty()) ? p.toString().trim() : d
 }
-def baseUrl = pick("BASE_URL", "https://YOUR-APP.onrender.com/")
+def baseUrl = pick("BASE_URL", "https://8000-agrf34okojlehwaaurxmzxz43i.instabox.tech/")
 if (!baseUrl.startsWith("https://")) {
     throw new GradleException("BASE_URL https:// se shuru hona chahiye (HTTP allowed nahi). Mila: " + baseUrl)
 }
