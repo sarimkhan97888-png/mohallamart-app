@@ -153,39 +153,78 @@ class StoreProductsFragment : Fragment() {
 
     private fun bindCatalog(v: com.mohallamart.app.databinding.ItemCatalogAddBinding, item: CatalogItem) {
         v.img.loadUrl(item.imageUrl)
-        v.tvName.text = listOfNotNull(item.brand?.takeIf { it.isNotBlank() }, item.name).joinToString(" ")
+        v.tvName.text = listOfNotNull(item.brand?.takeIf { it.isNotBlank() && !item.name.startsWith(it, true) }, item.name).joinToString(" ")
         v.tvMeta.text = listOfNotNull(item.unit, if (item.mrp > 0) "MRP ${rupee(item.mrp)}" else null).joinToString(" • ")
-        v.etPrice.hint = "₹ " + tr("Your price (change anytime)", "आपकी कीमत (कभी भी बदलें)")
-        v.etPrice.setText("")
         v.btnAdd.text = "➕ " + tr("Add", "जोड़ें")
         v.btnAdd.isEnabled = true
-        v.btnAdd.setOnClickListener {
+        val open = { showAddPopup(item) { removeCatalogRow(v, item) } }
+        v.btnAdd.setOnClickListener { open() }
+        v.root.setOnClickListener { open() }
+        v.root.alpha = 1f; v.root.translationX = 0f
+    }
+
+    private fun removeCatalogRow(v: com.mohallamart.app.databinding.ItemCatalogAddBinding, item: CatalogItem) {
+        v.root.animate().alpha(0f).translationX(160f).setDuration(260).withEndAction {
+            if (_b != null) {
+                catAdapter.items = catAdapter.items.filter { it.masterId != item.masterId }
+                b.tvEmpty.show(catAdapter.items.isEmpty())
+            }
+        }.start()
+    }
+
+    /** Catalog ka saman tap karo -> naam, price, quantity badlo -> Add. */
+    private fun showAddPopup(item: CatalogItem, onAdded: () -> Unit) {
+        val ctx = requireContext()
+        val v = com.mohallamart.app.databinding.DialogEditProductBinding.inflate(layoutInflater)
+        val shown = listOfNotNull(item.brand?.takeIf { it.isNotBlank() && !item.name.startsWith(it, true) }, item.name).joinToString(" ")
+        v.tvTitle.text = "➕ " + tr("Add to my shop", "मेरी दुकान में जोड़ें")
+        v.lblName.text = "🏷️ " + tr("Product name (you can change)", "प्रोडक्ट का नाम (बदल सकते हैं)")
+        v.etName.setText(shown)
+        v.lblPrice.text = "💰 " + tr("Your selling price", "आपकी बिक्री कीमत") + (if (item.mrp > 0) "  (MRP ${rupee(item.mrp)})" else "")
+        v.lblStock.text = "📦 " + tr("Quantity in stock (leave empty = don't track)", "स्टॉक में मात्रा (खाली = गिनती नहीं)")
+        v.etPrice.setText("")
+        v.etStock.setText("")
+        v.swStock.show(false); v.btnDelete.show(false)
+        v.lblBulk.show(false); (v.etBulkQty.parent as View).show(false); v.tvBulkPreview.show(false)
+        v.btnNo.text = tr("Cancel", "रद्द करें")
+        v.btnYes.text = "➕ " + tr("Add", "जोड़ें")
+        val d = android.app.Dialog(ctx)
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        d.setContentView(v.root)
+        d.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setLayout((ctx.resources.displayMetrics.widthPixels * 0.92f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        v.btnNo.setOnClickListener { d.dismiss() }
+        v.btnYes.setOnClickListener {
             val p = v.etPrice.text.toString().toIntOrNull()
-            val ctx = requireContext()
+            val nm = v.etName.text.toString().trim()
+            val stockTxt = v.etStock.text.toString().trim()
+            val stock = stockTxt.toIntOrNull()
             when {
+                nm.length < 2 -> { ctx.toast(tr("Enter product name", "प्रोडक्ट का नाम डालें")); shake(v.etName) }
                 p == null || p <= 0 || p > 100000 -> { ctx.toast(tr("Enter your selling price first", "पहले अपनी बिक्री कीमत डालें")); shake(v.etPrice) }
                 item.mrp > 0 && p > item.mrp -> { ctx.toast(tr("Price can't be more than MRP (${rupee(item.mrp)})", "कीमत एमआरपी (${rupee(item.mrp)}) से ज़्यादा नहीं हो सकती")); shake(v.etPrice) }
+                stockTxt.isNotEmpty() && stock == null -> ctx.toast(tr("Enter a valid quantity", "सही मात्रा डालें"))
                 else -> {
-                    v.btnAdd.isEnabled = false
+                    v.btnYes.isEnabled = false
                     viewLifecycleOwner.lifecycleScope.launch {
-                        apiCall { Net.api.addFromMaster(AddFromMasterIn(item.masterId, p, null)) }
+                        apiCall { Net.api.addFromMaster(AddFromMasterIn(item.masterId, p, null, customName = nm.takeIf { it != shown }, stockQty = stock)) }
                             .onSuccess {
+                                d.dismiss()
                                 if (_b == null) return@onSuccess
-                                v.btnAdd.text = "✅ " + tr("Added", "जुड़ गया")
-                                v.root.animate().alpha(0f).translationX(160f).setDuration(260).withEndAction {
-                                    if (_b != null) {
-                                        catAdapter.items = catAdapter.items.filter { it.masterId != item.masterId }
-                                        b.tvEmpty.show(catAdapter.items.isEmpty())
-                                    }
-                                }.start()
-                                ctx.toast(tr("${item.name} added — see it in the Products tab", "${item.name} जुड़ गया — प्रोडक्ट टैब में देखें"))
+                                onAdded()
+                                ctx.toast(tr("$nm added — see it in the Products tab", "$nm जुड़ गया — प्रोडक्ट टैब में देखें"))
                             }
-                            .onFailure { if (_b != null) { v.btnAdd.isEnabled = true; fail(it) } }
+                            .onFailure { v.btnYes.isEnabled = true; if (_b != null) fail(it) }
                     }
                 }
             }
         }
-        v.root.alpha = 1f; v.root.translationX = 0f
+        d.show()
+        v.card.alpha = 0f; v.card.translationY = 40f
+        v.card.animate().alpha(1f).translationY(0f).setDuration(240).start()
     }
 
     private fun shake(view: View) {

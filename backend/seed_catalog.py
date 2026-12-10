@@ -845,7 +845,134 @@ Aachi|Rasam Powder|50 g
 """)
 
 # ---------------- dedupe + stable barcode ----------------
-TARGET = 2300
+
+_X += _lines(AD, """
+|Toor Dal|250 g,500 g,1 kg
+|Arhar Dal|250 g,500 g,1 kg
+|Moong Dal|250 g,500 g,1 kg
+|Moong Dal Chilka|250 g,500 g,1 kg
+|Moong Whole (Sabut Moong)|250 g,500 g,1 kg
+|Masoor Dal|250 g,500 g,1 kg
+|Masoor Whole|250 g,500 g,1 kg
+|Chana Dal|250 g,500 g,1 kg
+|Kala Chana|250 g,500 g,1 kg
+|Kabuli Chana (Chole)|250 g,500 g,1 kg
+|Desi Chana|250 g,500 g,1 kg
+|Urad Dal|250 g,500 g,1 kg
+|Urad Dal Chilka|250 g,500 g,1 kg
+|Urad Whole (Kali Dal)|250 g,500 g,1 kg
+|Rajma Red|250 g,500 g,1 kg
+|Rajma Chitra|250 g,500 g,1 kg
+|Lobia (Black Eyed Peas)|250 g,500 g,1 kg
+|Matar Dal|250 g,500 g,1 kg
+|Matar Dry White|250 g,500 g,1 kg
+|Matar Dry Green|250 g,500 g,1 kg
+|Horse Gram (Kulthi)|250 g,500 g,1 kg
+|Soya Chunks|250 g,500 g,1 kg
+|Besan|250 g,500 g,1 kg
+|Sattu|250 g,500 g,1 kg
+""")
+_X += _lines(AD, """
+|Sona Masoori Rice|500 g,1 kg,5 kg
+|Basmati Rice|500 g,1 kg,5 kg
+|Basmati Rice Premium|500 g,1 kg,5 kg
+|Basmati Rice Tibar|500 g,1 kg,5 kg
+|Parmal Rice|500 g,1 kg,5 kg
+|Sela Rice (Parboiled)|500 g,1 kg,5 kg
+|Kolam Rice|500 g,1 kg,5 kg
+|Ponni Rice|500 g,1 kg,5 kg
+|Gobindobhog Rice|500 g,1 kg,5 kg
+|Brown Rice|500 g,1 kg,5 kg
+|Red Rice|500 g,1 kg,5 kg
+|Black Rice|500 g,1 kg,5 kg
+|Rice Broken (Tukda)|500 g,1 kg,5 kg
+|Idli Rice|500 g,1 kg,5 kg
+|Poha Thick|500 g,1 kg,5 kg
+|Poha Thin|500 g,1 kg,5 kg
+|Murmura (Puffed Rice)|500 g,1 kg,5 kg
+|Sabudana|500 g,1 kg,5 kg
+|Sabudana Medium|500 g,1 kg,5 kg
+|Daliya|500 g,1 kg,5 kg
+|Sooji (Rava)|500 g,1 kg,5 kg
+|Rice Flour|500 g,1 kg,5 kg
+|Singhara Atta|500 g,1 kg,5 kg
+|Kuttu Atta|500 g,1 kg,5 kg
+|Makki Atta|500 g,1 kg,5 kg
+|Ragi Atta|500 g,1 kg,5 kg
+|Bajra Atta|500 g,1 kg,5 kg
+|Jowar Atta|500 g,1 kg,5 kg
+|Multigrain Atta|500 g,1 kg,5 kg
+|Atta Loose Chakki|500 g,1 kg,5 kg
+|Maida Loose|500 g,1 kg,5 kg
+|Besan Loose|500 g,1 kg,5 kg
+""")
+_X += _lines(MS, """
+|Haldi Powder|100 g,250 g,500 g
+|Haldi Whole|100 g,250 g,500 g
+|Lal Mirch Powder|100 g,250 g,500 g
+|Lal Mirch Whole|100 g,250 g,500 g
+|Dhaniya Powder|100 g,250 g,500 g
+|Dhaniya Whole|100 g,250 g,500 g
+|Jeera Whole|100 g,250 g,500 g
+|Jeera Powder|100 g,250 g,500 g
+|Sarson (Mustard Seeds)|100 g,250 g,500 g
+|Methi Dana|100 g,250 g,500 g
+|Saunf|100 g,250 g,500 g
+|Ajwain|100 g,250 g,500 g
+|Kali Mirch Whole|100 g,250 g,500 g
+|Kali Mirch Powder|100 g,250 g,500 g
+|Elaichi Green|100 g,250 g,500 g
+|Elaichi Black|100 g,250 g,500 g
+|Laung (Clove)|100 g,250 g,500 g
+|Dalchini (Cinnamon)|100 g,250 g,500 g
+|Tej Patta|100 g,250 g,500 g
+|Hing|100 g,250 g,500 g
+|Imli (Tamarind)|100 g,250 g,500 g
+|Kasuri Methi|100 g,250 g,500 g
+|Amchur Powder|100 g,250 g,500 g
+|Jaiphal|100 g,250 g,500 g
+|Javitri|100 g,250 g,500 g
+|Shahi Jeera|100 g,250 g,500 g
+|Khus Khus (Poppy Seeds)|100 g,250 g,500 g
+|Til White|100 g,250 g,500 g
+|Til Black|100 g,250 g,500 g
+|Sendha Namak (Rock Salt)|100 g,250 g,500 g
+|Kala Namak|100 g,250 g,500 g
+|Namak Loose|100 g,250 g,500 g
+|Sugar Loose|100 g,250 g,500 g
+|Sugar Small Grain|100 g,250 g,500 g
+|Mishri|100 g,250 g,500 g
+|Gud (Jaggery)|100 g,250 g,500 g
+|Gud Powder|100 g,250 g,500 g
+|Boora (Bura Sugar)|100 g,250 g,500 g
+|Cheeni Loose|100 g,250 g,500 g
+""")
+_X += _lines(AN, """
+|Kaju (Cashew)|100 g,250 g,500 g,1 kg
+|Badam (Almond)|100 g,250 g,500 g,1 kg
+|Kishmish (Raisins)|100 g,250 g,500 g,1 kg
+|Akhrot (Walnut)|100 g,250 g,500 g,1 kg
+|Pista|100 g,250 g,500 g,1 kg
+|Anjeer (Fig)|100 g,250 g,500 g,1 kg
+|Khajur (Dates)|100 g,250 g,500 g,1 kg
+|Chhuara (Dry Dates)|100 g,250 g,500 g,1 kg
+|Makhana (Fox Nut)|100 g,250 g,500 g,1 kg
+|Moongfali (Peanut)|100 g,250 g,500 g,1 kg
+|Moongfali Roasted|100 g,250 g,500 g,1 kg
+|Chironji|100 g,250 g,500 g,1 kg
+|Dry Coconut (Khopra)|100 g,250 g,500 g,1 kg
+|Narial Gola|100 g,250 g,500 g,1 kg
+|Munakka|100 g,250 g,500 g,1 kg
+|Mixed Dry Fruits|100 g,250 g,500 g,1 kg
+|Chana Roasted (Bhuna Chana)|100 g,250 g,500 g,1 kg
+|Chana Sattu Roasted|100 g,250 g,500 g,1 kg
+|Rewdi|100 g,250 g,500 g,1 kg
+|Gajak|100 g,250 g,500 g,1 kg
+|Chikki|100 g,250 g,500 g,1 kg
+""")
+
+
+TARGET = 2900
 
 
 def _build():

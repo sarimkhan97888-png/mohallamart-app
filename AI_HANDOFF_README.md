@@ -99,3 +99,8 @@ Login/approval + email + push · admin panel (approve/reject, users, block/suspe
 - Shop Products tab: row = photo + name (+price/qty); tap opens edit popup (name, price, qty, in-stock switch, bulk, remove).
 - Server auto-fetches catalog photos in background (`_auto_photo_loop`, disable with AUTO_PHOTOS=0); browse prioritises items on screen.
 - PATCH /api/inventory/{id} accepts custom_name (min 2 chars).
+
+## v2.11
+- Add-items tab: tap product -> popup (name, price, qty) -> Add. `POST /api/inventory/add` accepts custom_name, stock_qty.
+- Catalog has ~590 unbranded loose items (dal, rice, atta, masale, dry fruits), total ~2850.
+- Search: 1-2 letters = word-prefix match (r -> rice, ragi); "rice" pulls related (chawal, basmati, poha...).

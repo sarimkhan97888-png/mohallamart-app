@@ -865,7 +865,7 @@ RELATED_GROUPS = [
     {"pasta", "macaroni", "noodle", "noodles", "spaghetti", "vermicelli", "sevai", "semiya", "maggi", "yippee",
      "penne", "chowmein", "hakka", "पास्ता", "नूडल्स", "नूडल", "मैगी", "सेवई", "मेकरोनी", "सेवइयां"},
     {"atta", "flour", "maida", "besan", "sooji", "suji", "rava", "wheat", "आटा", "मैदा", "बेसन", "सूजी", "रवा", "चक्की"},
-    {"rice", "chawal", "basmati", "poha", "चावल", "पोहा", "बासमती"},
+    {"rice", "chawal", "basmati", "poha", "sabudana", "daliya", "murmura", "kolam", "parmal", "sela", "ponni", "masoori", "चावल", "पोहा", "बासमती", "साबूदाना", "दलिया", "मुरमुरा"},
     {"dal", "daal", "pulse", "pulses", "lentil", "toor", "moong", "masoor", "chana", "urad", "arhar", "rajma", "दाल", "चना", "राजमा", "मूंग", "मसूर", "उड़द", "अरहर", "तूर"},
     {"oil", "tel", "ghee", "refined", "mustard", "sunflower", "soyabean", "soybean", "groundnut", "desi", "तेल", "घी", "सरसों", "सरसो", "रिफाइंड", "सोयाबीन", "मूंगफली"},
     {"biscuit", "biscuits", "cookie", "cookies", "cracker", "marie", "rusk", "बिस्कुट", "बिस्किट", "कुकीज़", "रस्क"},
@@ -911,7 +911,14 @@ def smart_search(q: Optional[str], name_sql: str, brand_sql: str, args: list):
     rank: 0 = naam usi se shuru, 1 = naam/brand me wo shabd, 2 = related ya galat-spelling wala match."""
     if not q or not q.strip():
         return "TRUE", "0"
-    direct, related = search_terms(q)
+    qs = re.sub(r"\s+", " ", q.strip().lower())[:60]
+    if len(qs) <= 2:   # 1-2 akshar: sirf wo saman jiske kisi shabd ki shuruaat usse ho (r -> rice, ragi, ...)
+        e = _like_escape(qs)
+        args.extend([e + "%", "% " + e + "%"])
+        n = len(args)
+        cond = (f"({name_sql} ILIKE ${n - 1} OR {name_sql} ILIKE ${n} OR COALESCE({brand_sql}, '') ILIKE ${n - 1})")
+        return cond, f"(CASE WHEN {name_sql} ILIKE ${n - 1} THEN 0 ELSE 1 END)"
+    direct, related =  search_terms(q)
     starts = [_like_escape(d) + "%" for d in direct]
     contains = ["%" + _like_escape(d) + "%" for d in direct]
     allc = contains + ["%" + _like_escape(r) + "%" for r in related]
@@ -1039,6 +1046,8 @@ class AddFromMasterIn(Strict):
     master_product_id: int
     custom_price: int = Field(ge=0, le=100000)
     mrp: Optional[int] = Field(default=None, ge=0, le=100000)
+    custom_name: Optional[str] = Field(default=None, min_length=2, max_length=150)
+    stock_qty: Optional[int] = Field(default=None, ge=0, le=100000)
     image_url: Optional[str] = Field(default=None, max_length=300)    # catalog me photo nahi thi to dukaandaar ki lagayi photo
     _i = field_validator("image_url")(_img_ref)
 
@@ -2016,9 +2025,13 @@ async def add_from_master(b: AddFromMasterIn, s=Depends(owner_dep)):
             if b.image_url and not m["image_url"]:  # photo nahi thi to ab sabke liye lag jaye
                 await c.execute("UPDATE master_products SET image_url=$2 WHERE id=$1 AND image_url IS NULL", m["id"], b.image_url)
             row = await c.fetchrow(
-                """INSERT INTO store_inventory (store_id, master_product_id, custom_price) VALUES ($1,$2,$3)
-                   ON CONFLICT (store_id, master_product_id) DO UPDATE SET custom_price=EXCLUDED.custom_price, in_stock=TRUE
-                   RETURNING id, custom_price, in_stock""", s["id"], m["id"], b.custom_price)
+                """INSERT INTO store_inventory (store_id, master_product_id, custom_price, custom_name, stock_qty, in_stock)
+                   VALUES ($1,$2,$3,$4,$5,COALESCE($5 > 0, TRUE))
+                   ON CONFLICT (store_id, master_product_id) DO UPDATE SET custom_price=EXCLUDED.custom_price,
+                       custom_name=COALESCE(EXCLUDED.custom_name, store_inventory.custom_name),
+                       stock_qty=EXCLUDED.stock_qty, in_stock=EXCLUDED.in_stock
+                   RETURNING id, custom_price, in_stock""", s["id"], m["id"], b.custom_price,
+                (b.custom_name or "").strip() or None, b.stock_qty)
     return dict(row)
 
 

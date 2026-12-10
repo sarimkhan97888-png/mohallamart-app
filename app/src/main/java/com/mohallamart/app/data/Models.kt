@@ -280,7 +280,9 @@ data class AddFromMasterIn(
     @SerializedName("master_product_id") val masterProductId: Long,
     @SerializedName("custom_price") val customPrice: Int,
     val mrp: Int?,
-    @SerializedName("image_url") val imageUrl: String? = null
+    @SerializedName("image_url") val imageUrl: String? = null,
+    @SerializedName("custom_name") val customName: String? = null,
+    @SerializedName("stock_qty") val stockQty: Int? = null
 )
 
 /** "Add products" tab: catalog ka saman jo is dukaan me abhi nahi hai. */
