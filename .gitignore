@@ -12,3 +12,5 @@ __pycache__/
 
 # API keys kabhi commit mat karo
 backend/api_keys.env
+*.keystore
+keystore_base64.txt

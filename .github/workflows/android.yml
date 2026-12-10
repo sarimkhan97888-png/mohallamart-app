@@ -1,4 +1,4 @@
-name: Build APK
+name: Build Release APK
 
 on:
   push:
@@ -29,20 +29,45 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Debug keystore SHA-1 (Firebase / Google login me yahi daalna hai)
-        run: keytool -list -v -keystore app/debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1|SHA256"
-
       - name: Warning agar google-services.json nahi hai
         run: test -f app/google-services.json || echo "::warning::app/google-services.json nahi mili - push notification kaam nahi karega"
 
-      - name: Build debug APK
-        run: gradle :app:assembleDebug --stacktrace
+      - name: Secrets check
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          for v in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then echo "::error::GitHub Secret $v set nahi hai (Settings > Secrets and variables > Actions)"; exit 1; fi
+          done
+
+      - name: Decode release keystore
+        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/mohalla-release.keystore
+
+      - name: Release keystore SHA-1 (Firebase / Google login me ye SHA-1 bhi add karna)
+        run: keytool -list -v -keystore app/mohalla-release.keystore -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" | grep -E "SHA1|SHA256"
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+
+      - name: Build release APK
+        run: gradle :app:assembleRelease --stacktrace
         env:
           # GitHub repo -> Settings -> Secrets and variables -> Actions -> *Variables* (public config, secret nahi)
           BASE_URL: ${{ vars.BASE_URL }}
           GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MohallaMart-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: MohallaMart-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Keystore saaf karo
+        if: always()
+        run: rm -f app/mohalla-release.keystore

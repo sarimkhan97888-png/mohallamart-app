@@ -46,6 +46,19 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        // RELEASE signing: sab kuch environment variables se (GitHub Actions secrets). Keystore/password kabhi code me nahi.
+        release {
+            storeFile file('mohalla-release.keystore')            // workflow KEYSTORE_BASE64 se app/ me banata hai
+            storePassword System.getenv("KEYSTORE_PASSWORD")
+            keyAlias System.getenv("KEY_ALIAS")
+            keyPassword System.getenv("KEY_PASSWORD")
+        }
+    }
+
+    // Local build me release key nahi hoti: tab release build fail na ho isliye debug key se sign hota hai (sirf testing ke liye).
+    def hasReleaseKey = file('mohalla-release.keystore').exists() && System.getenv("KEYSTORE_PASSWORD") && System.getenv("KEY_ALIAS") && System.getenv("KEY_PASSWORD")
+    if (!hasReleaseKey) {
+        logger.warn("WARNING: release keystore/env nahi mili - release APK debug key se sign hogi (Play Store/production ke liye nahi).")
     }
 
     buildTypes {
@@ -53,6 +66,7 @@ android {
             minifyEnabled false
         }
         release {
+            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
