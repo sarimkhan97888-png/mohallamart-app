@@ -249,6 +249,7 @@ CREATE TABLE IF NOT EXISTS reviews (
 );
 CREATE INDEX IF NOT EXISTS idx_reviews_store ON reviews (store_id, created_at DESC);
 ALTER TABLE store_inventory ADD COLUMN IF NOT EXISTS stock_qty INTEGER CHECK (stock_qty IS NULL OR stock_qty >= 0);
+ALTER TABLE master_products ADD COLUMN IF NOT EXISTS photo_tries SMALLINT NOT NULL DEFAULT 0;
 ALTER TABLE users  ADD COLUMN IF NOT EXISTS blocked BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE users  ADD COLUMN IF NOT EXISTS blocked_reason VARCHAR(200);
 ALTER TABLE stores ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE;
@@ -473,45 +474,48 @@ async def save_catalog_photo(master_id: int, urls: list, uid: Optional[int] = No
 
 
 _WANT_PHOTO: list = []      # browse me dikhe bina-photo items (pehle inki photo laao)
-_PHOTO_TRIED: dict = {}     # master_id -> kitni baar koshish ki (3 se zyada nahi)
+
+
+async def _photo_one(cl, r, uid) -> bool:
+    """Ek product: pehle 'brand naam', na mile to sirf 'naam'. Koshish DB me gini jati hai (restart par bhi yaad rehta hai)."""
+    async with pool().acquire() as c:
+        await c.execute("UPDATE master_products SET photo_tries = photo_tries + 1 WHERE id=$1", r["id"])
+    try:
+        q1 = f"{r['brand'] or ''} {r['name']}".strip()
+        urls = await providers.find_images(cl, q1, [])
+        if not urls and r["brand"]:
+            urls = await providers.find_images(cl, r["name"], [])
+        return await save_catalog_photo(r["id"], urls, uid)
+    except Exception:
+        return False
 
 
 async def _auto_photo_loop():
-    """Server khud catalog ki photo web se laata rehta hai (dheere-dheere, free Render ko dabaye bina)."""
+    """Server khud catalog ki photo laata rehta hai: 4 saath, har item max 3 koshish (DB me gini), kabhi ek hi jagah atakta nahi."""
     await asyncio.sleep(25)
     while True:
         try:
+            want = _WANT_PHOTO[:40]
+            del _WANT_PHOTO[:40]
             async with pool().acquire() as c:
                 uid = await c.fetchval("SELECT id FROM users ORDER BY id LIMIT 1")
-                want = [i for i in _WANT_PHOTO[:30]]
-                del _WANT_PHOTO[:30]
-                rows = []
-                if want:
-                    rows = await c.fetch("SELECT id, name, brand FROM master_products WHERE id = ANY($1::bigint[]) AND image_url IS NULL", want)
-                if len(rows) < 6:
-                    more = await c.fetch(
-                        "SELECT id, name, brand FROM master_products WHERE image_url IS NULL AND (barcode LIKE 'SD%' OR barcode LIKE 'SG%') ORDER BY id LIMIT 60")
-                    seen = {r["id"] for r in rows}
-                    rows = list(rows) + [r for r in more if r["id"] not in seen]
-            rows = [r for r in rows if _PHOTO_TRIED.get(r["id"], 0) < 3][:8]
-            if uid is None or not rows:
-                await asyncio.sleep(120)
+                rows = await c.fetch(
+                    """SELECT id, name, brand FROM master_products
+                       WHERE image_url IS NULL AND photo_tries < 3 AND (barcode LIKE 'SD%' OR barcode LIKE 'SG%')
+                       ORDER BY (id = ANY($1::bigint[])) DESC, photo_tries, id LIMIT 12""", want)
+            if uid is None or not rows or not storage.is_ready():
+                await asyncio.sleep(120 if not rows else 60)
                 continue
             async with httpx.AsyncClient(timeout=10, follow_redirects=True) as cl:
-                for r in rows:
-                    _PHOTO_TRIED[r["id"]] = _PHOTO_TRIED.get(r["id"], 0) + 1
-                    try:
-                        urls = await providers.find_images(cl, f"{r['brand'] or ''} {r['name']}".strip(), [])
-                        await save_catalog_photo(r["id"], urls, uid)
-                    except Exception:
-                        pass
+                for i in range(0, len(rows), 4):
+                    await asyncio.gather(*[_photo_one(cl, r, uid) for r in rows[i:i + 4]], return_exceptions=True)
                     await asyncio.sleep(1.0)
-            await asyncio.sleep(20)
+            await asyncio.sleep(3)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa
             print("auto photo loop:", repr(e))
-            await asyncio.sleep(120)
+            await asyncio.sleep(60)
 
 
 async def seed_catalog_rows(p):
@@ -2144,7 +2148,7 @@ _IMG_JOB = {"running": False, "filled": 0, "tried": 0}
 
 
 @app.post("/api/admin/catalog/fetch-images-all")
-async def admin_fetch_images_all(admin_uid: int = Depends(admin_dep)):
+async def admin_fetch_images_all(retry: bool = False, admin_uid: int = Depends(admin_dep)):
     """Saare bina-photo catalog items ki photo background me laata hai (status: GET .../fetch-images-status)."""
     if _IMG_JOB["running"]:
         return {"started": False, **_IMG_JOB}
@@ -2153,18 +2157,16 @@ async def admin_fetch_images_all(admin_uid: int = Depends(admin_dep)):
     async def job():
         try:
             async with pool().acquire() as c:
-                rows = await c.fetch("SELECT id, name, brand, unit FROM master_products WHERE image_url IS NULL "
+                if retry:
+                    await c.execute("UPDATE master_products SET photo_tries=0 WHERE image_url IS NULL")
+                rows = await c.fetch("SELECT id, name, brand, unit FROM master_products WHERE image_url IS NULL AND photo_tries < 3 "
                                      "AND (barcode LIKE 'SD%' OR barcode LIKE 'SG%') ORDER BY id")
             async with httpx.AsyncClient(timeout=10, follow_redirects=True) as cl:
-                for r in rows:
-                    _IMG_JOB["tried"] += 1
-                    try:
-                        urls = await providers.find_images(cl, f"{r['brand'] or ''} {r['name']}".strip(), [])
-                        if await save_catalog_photo(r["id"], urls, admin_uid):
-                            _IMG_JOB["filled"] += 1
-                    except Exception:
-                        pass
-                    await asyncio.sleep(0.3)
+                for i in range(0, len(rows), 4):
+                    res = await asyncio.gather(*[_photo_one(cl, r, admin_uid) for r in rows[i:i + 4]], return_exceptions=True)
+                    _IMG_JOB["tried"] += len(res)
+                    _IMG_JOB["filled"] += sum(1 for x in res if x is True)
+                    await asyncio.sleep(0.5)
         finally:
             _IMG_JOB["running"] = False
 
@@ -2176,7 +2178,9 @@ async def admin_fetch_images_all(admin_uid: int = Depends(admin_dep)):
 async def admin_fetch_images_status(admin_uid: int = Depends(admin_dep)):
     async with pool().acquire() as c:
         left = await c.fetchval("SELECT count(*) FROM master_products WHERE image_url IS NULL AND (barcode LIKE 'SD%' OR barcode LIKE 'SG%')")
-    return {**_IMG_JOB, "still_without_photo": left}
+        gave_up = await c.fetchval("SELECT count(*) FROM master_products WHERE image_url IS NULL AND photo_tries >= 3 AND (barcode LIKE 'SD%' OR barcode LIKE 'SG%')")
+        have = await c.fetchval("SELECT count(*) FROM master_products WHERE image_url IS NOT NULL AND (barcode LIKE 'SD%' OR barcode LIKE 'SG%')")
+    return {**_IMG_JOB, "have_photo": have, "still_without_photo": left, "gave_up_after_3_tries": gave_up}
 
 
 @app.get("/api/inventory/me")

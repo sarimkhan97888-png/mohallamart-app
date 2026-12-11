@@ -14,5 +14,3 @@ __pycache__/
 backend/api_keys.env
 *.keystore
 keystore_base64.txt
-*.keystore
-keystore_base64.txt

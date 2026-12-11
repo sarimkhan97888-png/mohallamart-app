@@ -109,3 +109,15 @@ Login/approval + email + push · admin panel (approve/reject, users, block/suspe
 - `save_catalog_photo(master_id, urls, uid)` downloads once (<=60KB, 480px JPEG), uploads to B2, sets master_products.image_url='/img/<key>'. Already-filled rows are never fetched again. B2 not configured = nothing saved (no hotlinks).
 - /img/ is a 302 to a locally signed URL (no B2 API call); files carry `Cache-Control: immutable`, and the app (Glide) caches by URL, so B2 is hit about once per device per photo.
 - New free source: Open Food Facts Search-a-licious (`off_sal`).
+
+## v2.15 - Release APK
+- `app/build.gradle`: `signingConfigs.release` reads KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD from env, keystore file `app/mohalla-release.keystore`; release has minify + shrinkResources + proguard-rules.pro. Without the keystore it falls back to debug signing (local only).
+- `.github/workflows/android.yml`: decodes KEYSTORE_BASE64, runs `:app:assembleRelease`, uploads `MohallaMart-release-apk`. Needs Secrets KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD and Variables BASE_URL, GOOGLE_WEB_CLIENT_ID.
+- Add the release SHA-1 (printed in the workflow log) to Firebase / Google OAuth, otherwise Google login fails in release.
+- Fixes kept: location 21.1.0, `JsonParser().parse`, no `#` comments in Kotlin, `requireContext().toast`, styles `MM` / `MM.BottomNav` once.
+- Backend: `/api/health`, `/api/admin/keepalive`; catalog photos stored once in B2 (`/img/<key>`).
+- NOT done: InstaBox 7h suspend/resume (user said do it only when asked).
+
+## v2.16 - photo loop fix
+- Bug: auto photo loop re-read the same first 60 failing rows forever (tries were in memory) -> stuck at ~60 photos. Now `master_products.photo_tries` (DB) caps 3 tries/item, SQL skips exhausted rows, 4 parallel, 'brand name' then 'name' fallback, survives restarts.
+- `POST /api/admin/catalog/fetch-images-all?retry=true` resets tries; `GET .../fetch-images-status` shows have_photo / still_without_photo / gave_up_after_3_tries.
